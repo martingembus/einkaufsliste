@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smarte Einkaufsliste</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --primary: #1f6feb;
+      --primary-hover: #1558c0;
+      --text: #1c2430;
+      --muted: #5c6b7a;
+      --border: #d9e1e8;
+      --danger: #d93025;
+      --ok: #1e8e3e;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
+    .container { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; box-shadow: 0 2px 6px rgba(0,0,0,0.04); }
+    h1 { margin: 0 0 8px; font-size: 1.35rem; }
+    h2 { margin: 0 0 10px; font-size: 1.05rem; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    select, input, button, textarea {
+      font-size: 0.95rem; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+    }
+    input[type="text"], input[type="number"], select, textarea { background: #fff; color: var(--text); }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: #e8edf2; color: var(--text); }
+    button.secondary:hover { background: #d5dde5; }
+    button.danger { background: var(--danger); color: #fff; }
+    .grow { flex: 1; min-width: 140px; }
+    .small { width: 85px; }
+    .suggestions {
+      margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff;
+      max-height: 200px; overflow-y: auto; display: none;
+    }
+    .suggestion-item {
+      padding: 8px 10px; border-bottom: 1px solid #eef2f5; cursor: pointer; display: flex; justify-content: space-between; gap: 8px;
+    }
+    .suggestion-item:hover { background: #f0f6ff; }
+    .suggestion-item:last-child { border-bottom: none; }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+    .aisle-header {
+      background: #eef3f9; padding: 6px 10px; border-radius: 6px; font-weight: 700; font-size: 0.9rem; margin: 10px 0 6px;
+    }
+    .list-item {
+      display: flex; align-items: flex-start; gap: 10px; padding: 8px 6px; border-bottom: 1px solid #eef2f5;
+    }
+    .list-item.checked .item-title { text-decoration: line-through; color: var(--muted); }
+    .list-item input[type="checkbox"] { width: 20px; height: 20px; margin-top: 2px; cursor: pointer; }
+    .item-body { flex: 1; }
+    .item-title { font-weight: 600; }
+    .badge {
+      display: inline-block; padding: 2px 6px; border-radius: 999px; font-size: 0.75rem; background: #e8f0fe; color: #1967d2; margin-left: 6px;
+    }
+    .note-input {
+      width: 100%; margin-top: 4px; padding: 4px 8px; font-size: 0.85rem; border: 1px dashed var(--border); background: #fafbfd;
+    }
+    .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+    .tab-btn { background: #e8edf2; color: var(--text); flex: 1; }
+    .tab-btn.active { background: var(--primary); color: #fff; }
+    .hidden { display: none; }
+    .modal-box { background: #f8fbff; border: 1px solid #b8d4ff; border-radius: 10px; padding: 10px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h1>🛒 Smarte Einkaufsliste</h1>
+      <select id="marketSelect" title="Aktiver Markt"></select>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="list">Einkaufszettel</button>
+      <button class="tab-btn" data-tab="db">Datenbank & Märkte</button>
+    </div>
+  </div>
+
+  <!-- TAB 1: EINKAUFSZETTEL -->
+  <div id="tab-list" class="container" style="padding:0;">
+    <div class="card">
+      <h2>Artikel hinzufügen</h2>
+      <div class="row">
+        <input type="text" id="itemSearch" class="grow" placeholder="Artikel suchen (z. B. Tomaten, Hafermilch)..." autocomplete="off" />
+        <input type="number" id="itemQty" class="small" value="1" min="0.1" step="any" />
+        <select id="itemUnit">
+          <option value="Stk">Stück</option>
+          <option value="g">g</option>
+          <option value="kg">kg</option>
+          <option value="Pkg">Pkg</option>
+          <option value="l">l</option>
+        </select>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <input type="text" id="itemNote" class="grow" placeholder="Bemerkung (z. B. im Angebot, Bio, reif)..." />
+        <button id="addBtn">Hinzufügen</button>
+      </div>
+
+      <div id="suggestions" class="suggestions"></div>
+
+      <!-- Dialog wenn kein Treffer passt -->
+      <div id="noMatchBox" class="modal-box hidden">
+        <div class="muted" style="margin-bottom:6px;">Nichts Passendes in der Datenbank gefunden für <strong id="noMatchName"></strong>.</div>
+        <div class="row">
+          <input type="number" id="newSortOrder" class="small" value="99" title="Sortiernummer" placeholder="Nr." />
+          <input type="text" id="newAisle" class="grow" placeholder="Gang / Bereich (z. B. Obst & Gemüse)" />
+        </div>
+        <div class="row" style="margin-top:8px;">
+          <button id="createAndAddBtn">In Datenbank anlegen & hinzufügen</button>
+          <button id="addOtherBtn" class="secondary">Nur unter „Sonstiges“ eintragen</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+        <h2 style="margin:0;">Zettel für <span id="activeMarketLabel"></span></h2>
+        <button id="clearCheckedBtn" class="secondary">Erledigte löschen</button>
+      </div>
+      <div id="shoppingListContainer"></div>
+    </div>
+  </div>
+
+  <!-- TAB 2: DATENBANK & IMPORT -->
+  <div id="tab-db" class="container hidden" style="padding:0;">
+    <div class="card">
+      <h2>Märkte verwalten</h2>
+      <div class="row">
+        <input type="text" id="newMarketInput" class="grow" placeholder="Neuer Markt (z. B. Lidl, Wochenmarkt)" />
+        <button id="addMarketBtn">Markt anlegen</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Excel / CSV-Import & Backup</h2>
+      <p class="muted" style="margin-top:0;">
+        Speichere deine Excel-Liste als <strong>CSV (Trennzeichen: ; oder ,)</strong> mit Spalten:
+        <code>Artikel;Gang;Sortiernummer;Einheit</code> (Reihenfolge flexibel).
+      </p>
+      <div class="row">
+        <input type="file" id="csvFile" accept=".csv,.txt" />
+        <button id="importCsvBtn" class="secondary">CSV importieren</button>
+      </div>
+      <hr style="border:none; border-top:1px solid var(--border); margin:12px 0;">
+      <div class="row">
+        <button id="exportJsonBtn" class="secondary">Backup (JSON) herunterladen</button>
+        <input type="file" id="jsonFile" accept=".json" />
+        <button id="importJsonBtn" class="secondary">Backup laden</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Stammdaten (<span id="dbCount">0</span> Artikel)</h2>
+      <div id="dbList"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = "einkaufsliste_db_v1";
+
+// Standard-Startdaten
+const defaultState = {
+  markets: ["HIT Hildesheim", "Aldi", "Wochenmarkt"],
+  activeMarket: "HIT Hildesheim",
+  // items: { id, name, unit, defaultAisle, defaultSort, marketOverrides: { [market]: { aisle, sort } } }
+  items: [
+    { id: "i1", name: "Äpfel", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 10, marketOverrides: {} },
+    { id: "i2", name: "Tomaten", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 12, marketOverrides: {} },
+    { id: "i3", name: "Hafermilch", unit: "Stk", defaultAisle: "Getränke / Kühl", defaultSort: 30, marketOverrides: {} },
+    { id: "i4", name: "Räuchertofu", unit: "g", defaultAisle: "Kühlregal", defaultSort: 40, marketOverrides: {} },
+    { id: "i5", name: "Roggenmehl Type 1150", unit: "g", defaultAisle: "Backzutaten", defaultSort: 50, marketOverrides: {} }
+  ],
+  // list: { id, itemId, name, market, qty, unit, aisle, sort, note, checked }
+  list: []
+};
+
+let state = loadState();
+let selectedSuggestionId = null;
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return structuredClone(defaultState);
+}
+
+function saveState() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+}
+
+function uid() {
+  return "id_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+}
+
+function getAisleForMarket(item, market) {
+  if (item.marketOverrides && item.marketOverrides[market]) {
+    return item.marketOverrides[market];
+  }
+  return { aisle: item.defaultAisle || "Sonstiges", sort: Number(item.defaultSort ?? 999) };
+}
+
+// Elemente
+const marketSelect = document.getElementById("marketSelect");
+const activeMarketLabel = document.getElementById("activeMarketLabel");
+const itemSearch = document.getElementById("itemSearch");
+const itemQty = document.getElementById("itemQty");
+const itemUnit = document.getElementById("itemUnit");
+const itemNote = document.getElementById("itemNote");
+const suggestions = document.getElementById("suggestions");
+const noMatchBox = document.getElementById("noMatchBox");
+const noMatchName = document.getElementById("noMatchName");
+const newSortOrder = document.getElementById("newSortOrder");
+const newAisle = document.getElementById("newAisle");
+const shoppingListContainer = document.getElementById("shoppingListContainer");
+
+// Tabs
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const target = btn.dataset.tab;
+    document.getElementById("tab-list").classList.toggle("hidden", target !== "list");
+    document.getElementById("tab-db").classList.toggle("hidden", target !== "db");
+    if (target === "db") renderDb();
+  });
+});
+
+function renderMarkets() {
+  marketSelect.innerHTML = "";
+  state.markets.forEach(m => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    if (m === state.activeMarket) opt.selected = true;
+    marketSelect.appendChild(opt);
+  });
+  activeMarketLabel.textContent = state.activeMarket;
+}
+
+marketSelect.addEventListener("change", () => {
+  state.activeMarket = marketSelect.value;
+  saveState();
+  activeMarketLabel.textContent = state.activeMarket;
+  renderList();
+});
+
+// Suche & Vorschläge
+itemSearch.addEventListener("input", () => {
+  selectedSuggestionId = null;
+  noMatchBox.classList.add("hidden");
+  const q = itemSearch.value.trim().toLowerCase();
+  if (!q) {
+    suggestions.style.display = "none";
+    return;
+  }
+  const matches = state.items.filter(i => i.name.toLowerCase().includes(q)).slice(0, 8);
+  if (!matches.length) {
+    suggestions.style.display = "none";
+    return;
+  }
+  suggestions.innerHTML = matches.map(m => {
+    const pos = getAisleForMarket(m, state.activeMarket);
+    return `<div class="suggestion-item" data-id="${m.id}">
+      <span><strong>${m.name}</strong> <span class="muted">(${m.unit})</span></span>
+      <span class="muted">${pos.sort} · ${pos.aisle}</span>
+    </div>`;
+  }).join("");
+  suggestions.style.display = "block";
+});
+
+suggestions.addEventListener("click", (e) => {
+  const row = e.target.closest(".suggestion-item");
+  if (!row) return;
+  const item = state.items.find(i => i.id === row.dataset.id);
+  if (!item) return;
+  selectedSuggestionId = item.id;
+  itemSearch.value = item.name;
+  itemUnit.value = item.unit || "Stk";
+  suggestions.style.display = "none";
+});
+
+function addEntry({ itemId, name, aisle, sort }) {
+  state.list.push({
+    id: uid(),
+    itemId,
+    name,
+    market: state.activeMarket,
+    qty: Number(itemQty.value) || 1,
+    unit: itemUnit.value,
+    aisle: aisle || "Sonstiges",
+    sort: Number(sort ?? 999),
+    note: itemNote.value.trim(),
+    checked: false
+  });
+  saveState();
+  itemSearch.value = "";
+  itemQty.value = "1";
+  itemNote.value = "";
+  selectedSuggestionId = null;
+  suggestions.style.display = "none";
+  noMatchBox.classList.add("hidden");
+  renderList();
+}
+
+document.getElementById("addBtn").addEventListener("click", () => {
+  const name = itemSearch.value.trim();
+  if (!name) return;
+
+  let item = null;
+  if (selectedSuggestionId) {
+    item = state.items.find(i => i.id === selectedSuggestionId);
+  } else {
+    item = state.items.find(i => i.name.toLowerCase() === name.toLowerCase());
+  }
+
+  if (item) {
+    const pos = getAisleForMarket(item, state.activeMarket);
+    addEntry({ itemId: item.id, name: item.name, aisle: pos.aisle, sort: pos.sort });
+  } else {
+    noMatchName.textContent = name;
+    noMatchBox.classList.remove("hidden");
+  }
+});
+
+document.getElementById("createAndAddBtn").addEventListener("click", () => {
+  const name = itemSearch.value.trim();
+  if (!name) return;
+  const aisle = newAisle.value.trim() || "Sonstiges";
+  const sort = Number(newSortOrder.value) || 99;
+  const newItem = {
+    id: uid(),
+    name,
+    unit: itemUnit.value,
+    defaultAisle: aisle,
+    defaultSort: sort,
+    marketOverrides: {
+      [state.activeMarket]: { aisle, sort }
+    }
+  };
+  state.items.push(newItem);
+  addEntry({ itemId: newItem.id, name, aisle, sort });
+});
+
+document.getElementById("addOtherBtn").addEventListener("click", () => {
+  const name = itemSearch.value.trim();
+  if (!name) return;
+  addEntry({ itemId: null, name, aisle: "Sonstiges", sort: 999 });
+});
+
+function renderList() {
+  const entries = state.list
+    .filter(x => x.market === state.activeMarket)
+    .sort((a, b) => (a.sort - b.sort) || a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name));
+
+  if (!entries.length) {
+    shoppingListContainer.innerHTML = `<p class="muted">Noch keine Artikel für <strong>${state.activeMarket}</strong> eingetragen.</p>`;
+    return;
+  }
+
+  let html = "";
+  let currentAisle = null;
+
+  entries.forEach(entry => {
+    if (entry.aisle !== currentAisle) {
+      currentAisle = entry.aisle;
+      html += `<div class="aisle-header">${entry.sort < 999 ? entry.sort + " · " : ""}${currentAisle}</div>`;
+    }
+    html += `
+      <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
+        <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
+        <div class="item-body">
+          <div class="item-title">
+            ${entry.qty} ${entry.unit} ${entry.name}
+            <span class="badge">${entry.market}</span>
+          </div>
+          <input type="text" class="note-input" placeholder="Bemerkung..." value="${entry.note.replace(/"/g, "&quot;")}" />
+        </div>
+        <button class="secondary del-item" title="Entfernen">✕</button>
+      </div>
+    `;
+  });
+
+  shoppingListContainer.innerHTML = html;
+
+  shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
+    const id = el.dataset.id;
+    const item = state.list.find(x => x.id === id);
+    el.querySelector(".toggle-check").addEventListener("change", (e) => {
+      item.checked = e.target.checked;
+      saveState();
+      renderList();
+    });
+    el.querySelector(".note-input").addEventListener("input", (e) => {
+      item.note = e.target.value;
+      saveState();
+    });
+    el.querySelector(".del-item").addEventListener("click", () => {
+      state.list = state.list.filter(x => x.id !== id);
+      saveState();
+      renderList();
+    });
+  });
+}
+
+document.getElementById("clearCheckedBtn").addEventListener("click", () => {
+  state.list = state.list.filter(x => !(x.market === state.activeMarket && x.checked));
+  saveState();
+  renderList();
+});
+
+// Märkte & DB-Tab
+document.getElementById("addMarketBtn").addEventListener("click", () => {
+  const m = document.getElementById("newMarketInput").value.trim();
+  if (!m || state.markets.includes(m)) return;
+  state.markets.push(m);
+  state.activeMarket = m;
+  document.getElementById("newMarketInput").value = "";
+  saveState();
+  renderMarkets();
+  renderList();
+});
+
+function renderDb() {
+  document.getElementById("dbCount").textContent = state.items.length;
+  const dbList = document.getElementById("dbList");
+  const sorted = [...state.items].sort((a, b) => a.defaultSort - b.defaultSort || a.name.localeCompare(b.name));
+  dbList.innerHTML = sorted.map(i => `
+    <div class="list-item">
+      <div class="item-body">
+        <strong>${i.name}</strong> <span class="muted">(${i.unit})</span><br/>
+        <span class="muted">Standard: ${i.defaultSort} · ${i.defaultAisle}</span>
+      </div>
+      <button class="secondary" onclick="deleteDbItem('${i.id}')">Löschen</button>
+    </div>
+  `).join("");
+}
+
+window.deleteDbItem = function(id) {
+  state.items = state.items.filter(i => i.id !== id);
+  saveState();
+  renderDb();
+};
+
+// CSV Import
+document.getElementById("importCsvBtn").addEventListener("click", async () => {
+  const file = document.getElementById("csvFile").files[0];
+  if (!file) return alert("Bitte zuerst eine CSV-Datei wählen.");
+  const text = await file.text();
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  let count = 0;
+  lines.forEach((line, idx) => {
+    const parts = line.split(/[;,]/).map(p => p.trim().replace(/^"|"$/g, ""));
+    if (!parts[0]) return;
+    if (idx === 0 && /artikel|name|produkt/i.test(parts[0])) return;
+    const name = parts[0];
+    const aisle = parts[1] || "Sonstiges";
+    const sort = Number(parts[2]) || 99;
+    const unit = parts[3] || "Stk";
+    if (!state.items.some(i => i.name.toLowerCase() === name.toLowerCase())) {
+      state.items.push({ id: uid(), name, unit, defaultAisle: aisle, defaultSort: sort, marketOverrides: {} });
+      count++;
+    }
+  });
+  saveState();
+  renderDb();
+  alert(`${count} neue Artikel importiert.`);
+});
+
+// JSON Export / Import
+document.getElementById("exportJsonBtn").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "einkaufsliste-backup.json";
+  a.click();
+});
+
+document.getElementById("importJsonBtn").addEventListener("click", async () => {
+  const file = document.getElementById("jsonFile").files[0];
+  if (!file) return alert("Bitte Backup-Datei wählen.");
+  const text = await file.text();
+  state = JSON.parse(text);
+  saveState();
+  renderMarkets();
+  renderList();
+  renderDb();
+  alert("Backup geladen.");
+});
+
+// Init
+renderMarkets();
+renderList();
+</script>
+</body>
+</html>
