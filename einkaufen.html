@@ -36,6 +36,12 @@
     button.danger { background: var(--danger); color: #fff; }
     .grow { flex: 1; min-width: 140px; }
     .small { width: 85px; }
+    .market-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+    .pill {
+      padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: #eef3f9; color: var(--text); font-size: 0.88rem; font-weight: 600; cursor: pointer;
+    }
+    .pill.active { background: var(--primary); color: #fff; border-color: var(--primary); }
     .suggestions {
       margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff;
       max-height: 200px; overflow-y: auto; display: none;
@@ -84,9 +90,10 @@
         <button id="quickSaveBtn" class="ok" title="Daten in GitHub speichern">↑ Speichern</button>
       </div>
     </div>
-    <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-      <select id="marketSelect" class="grow" title="Aktiver Markt"></select>
-    </div>
+
+    <div class="muted" style="margin-bottom: 6px;">Aktive Märkte (mit offenen Artikeln):</div>
+    <div id="activeMarketPills" class="market-pills"></div>
+
     <div class="tabs">
       <button class="tab-btn active" data-tab="list">Einkaufszettel</button>
       <button class="tab-btn" data-tab="db">Datenbank & Märkte</button>
@@ -98,6 +105,9 @@
   <div id="tab-list" class="container" style="padding:0;">
     <div class="card">
       <h2>Artikel hinzufügen</h2>
+      <div class="row" style="margin-bottom:8px;">
+        <select id="targetMarketSelect" class="grow" title="Markt für diesen Artikel"></select>
+      </div>
       <div class="row">
         <input type="text" id="itemSearch" class="grow" placeholder="Artikel suchen (z. B. Tomaten, Hafermilch)..." autocomplete="off" />
         <input type="number" id="itemQty" class="small" value="1" min="0.1" step="any" />
@@ -132,7 +142,7 @@
 
     <div class="card">
       <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
-        <h2 style="margin:0;">Zettel für <span id="activeMarketLabel"></span></h2>
+        <h2 style="margin:0;">Zettel: <span id="activeMarketLabel">—</span></h2>
         <button id="clearCheckedBtn" class="secondary">Erledigte löschen</button>
       </div>
       <div id="shoppingListContainer"></div>
@@ -202,10 +212,9 @@
 const STORAGE_KEY = "einkaufsliste_db_v1";
 const GH_CONFIG_KEY = "einkaufsliste_gh_config_v1";
 
-// Standard-Startdaten
 const defaultState = {
   markets: ["HIT Hildesheim", "Aldi", "Wochenmarkt"],
-  activeMarket: "HIT Hildesheim",
+  activeMarket: null,
   items: [
     { id: "i1", name: "Äpfel", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 10, marketOverrides: {} },
     { id: "i2", name: "Tomaten", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 12, marketOverrides: {} },
@@ -222,7 +231,15 @@ let selectedSuggestionId = null;
 function loadState() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        markets: Array.isArray(parsed.markets) ? parsed.markets : [...defaultState.markets],
+        activeMarket: parsed.activeMarket ?? null,
+        items: Array.isArray(parsed.items) ? parsed.items : [...defaultState.items],
+        list: Array.isArray(parsed.list) ? parsed.list : []
+      };
+    }
   } catch (e) {}
   return structuredClone(defaultState);
 }
@@ -242,7 +259,26 @@ function getAisleForMarket(item, market) {
   return { aisle: item.defaultAisle || "Sonstiges", sort: Number(item.defaultSort ?? 999) };
 }
 
-// UTF-8 sichere Base64-Helfer für Umlaute in der GitHub-API
+function getOpenCountsByMarket() {
+  const counts = new Map();
+  state.list.forEach(entry => {
+    if (!entry.checked && entry.market) {
+      counts.set(entry.market, (counts.get(entry.market) || 0) + 1);
+    }
+  });
+  return counts;
+}
+
+function ensureActiveMarket(counts) {
+  if (state.activeMarket && counts.has(state.activeMarket)) {
+    return state.activeMarket;
+  }
+  const firstOpen = counts.keys().next().value;
+  state.activeMarket = firstOpen || null;
+  return state.activeMarket;
+}
+
+// UTF-8 sichere Base64-Helfer
 function utf8ToBase64(str) {
   const bytes = new TextEncoder().encode(str);
   let binary = "";
@@ -310,18 +346,18 @@ async function githubLoad() {
         "Accept": "application/vnd.github+json"
       }
     });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     const json = await res.json();
-    const content = base64ToUtf8(json.content);
-    const parsed = JSON.parse(content);
+    const parsed = JSON.parse(base64ToUtf8(json.content));
     if (parsed && Array.isArray(parsed.markets) && Array.isArray(parsed.items)) {
-      state = parsed;
+      state = {
+        markets: parsed.markets,
+        activeMarket: parsed.activeMarket ?? null,
+        items: parsed.items,
+        list: Array.isArray(parsed.list) ? parsed.list : []
+      };
       saveState();
-      renderMarkets();
-      renderList();
-      renderDb();
+      renderAll();
       setSyncStatus(`Erfolgreich aus GitHub geladen (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
     } else {
       setSyncStatus("Datei in GitHub ist noch leer oder hat ein anderes Format.", "error");
@@ -340,7 +376,6 @@ async function githubSave() {
   setSyncStatus("Speichere in GitHub...");
   const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
   try {
-    // 1. Aktuelles sha abfragen (falls Datei schon existiert)
     let sha = undefined;
     const getRes = await fetch(`${url}?ref=${encodeURIComponent(cfg.branch)}`, {
       headers: {
@@ -353,7 +388,6 @@ async function githubSave() {
       sha = existing.sha;
     }
 
-    // 2. Datei aktualisieren
     const body = {
       message: `Einkaufsliste aktualisiert (${new Date().toLocaleString("de-DE")})`,
       content: utf8ToBase64(JSON.stringify(state, null, 2)),
@@ -381,7 +415,8 @@ async function githubSave() {
 }
 
 // Elemente
-const marketSelect = document.getElementById("marketSelect");
+const activeMarketPills = document.getElementById("activeMarketPills");
+const targetMarketSelect = document.getElementById("targetMarketSelect");
 const activeMarketLabel = document.getElementById("activeMarketLabel");
 const itemSearch = document.getElementById("itemSearch");
 const itemQty = document.getElementById("itemQty");
@@ -416,24 +451,46 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
   });
 });
 
-function renderMarkets() {
-  marketSelect.innerHTML = "";
+function renderTargetMarketSelect() {
+  const preferred = state.activeMarket || state.markets[0] || "";
+  targetMarketSelect.innerHTML = "";
   state.markets.forEach(m => {
     const opt = document.createElement("option");
     opt.value = m;
-    opt.textContent = m;
-    if (m === state.activeMarket) opt.selected = true;
-    marketSelect.appendChild(opt);
+    opt.textContent = `Für Markt: ${m}`;
+    if (m === preferred) opt.selected = true;
+    targetMarketSelect.appendChild(opt);
   });
-  activeMarketLabel.textContent = state.activeMarket;
 }
 
-marketSelect.addEventListener("change", () => {
-  state.activeMarket = marketSelect.value;
-  saveState();
-  activeMarketLabel.textContent = state.activeMarket;
-  renderList();
-});
+function renderActiveMarkets(counts) {
+  const current = ensureActiveMarket(counts);
+  const openMarkets = state.markets.filter(m => counts.has(m));
+
+  if (!openMarkets.length) {
+    activeMarketPills.innerHTML = `<span class="muted">Aktuell hat kein Markt offene Artikel. Lege unten ein Item für einen Markt fest.</span>`;
+  } else {
+    activeMarketPills.innerHTML = openMarkets.map(m => {
+      const count = counts.get(m);
+      const isActive = m === current;
+      return `<button class="pill ${isActive ? "active" : ""}" data-market="${m.replace(/"/g, "&quot;")}">${m} (${count})</button>`;
+    }).join("");
+
+    activeMarketPills.querySelectorAll(".pill").forEach(pill => {
+      pill.addEventListener("click", () => {
+        state.activeMarket = pill.dataset.market;
+        saveState();
+        renderAll();
+      });
+    });
+  }
+
+  activeMarketLabel.textContent = current || "Kein aktiver Markt";
+}
+
+function getTargetMarket() {
+  return targetMarketSelect.value || state.activeMarket || state.markets[0] || "Sonstiges";
+}
 
 // Suche & Vorschläge
 itemSearch.addEventListener("input", () => {
@@ -444,13 +501,14 @@ itemSearch.addEventListener("input", () => {
     suggestions.style.display = "none";
     return;
   }
+  const market = getTargetMarket();
   const matches = state.items.filter(i => i.name.toLowerCase().includes(q)).slice(0, 8);
   if (!matches.length) {
     suggestions.style.display = "none";
     return;
   }
   suggestions.innerHTML = matches.map(m => {
-    const pos = getAisleForMarket(m, state.activeMarket);
+    const pos = getAisleForMarket(m, market);
     return `<div class="suggestion-item" data-id="${m.id}">
       <span><strong>${m.name}</strong> <span class="muted">(${m.unit})</span></span>
       <span class="muted">${pos.sort} · ${pos.aisle}</span>
@@ -470,12 +528,12 @@ suggestions.addEventListener("click", (e) => {
   suggestions.style.display = "none";
 });
 
-function addEntry({ itemId, name, aisle, sort }) {
+function addEntry({ itemId, name, aisle, sort, market }) {
   state.list.push({
     id: uid(),
     itemId,
     name,
-    market: state.activeMarket,
+    market,
     qty: Number(itemQty.value) || 1,
     unit: itemUnit.value,
     aisle: aisle || "Sonstiges",
@@ -483,6 +541,7 @@ function addEntry({ itemId, name, aisle, sort }) {
     note: itemNote.value.trim(),
     checked: false
   });
+  state.activeMarket = market;
   saveState();
   itemSearch.value = "";
   itemQty.value = "1";
@@ -490,12 +549,13 @@ function addEntry({ itemId, name, aisle, sort }) {
   selectedSuggestionId = null;
   suggestions.style.display = "none";
   noMatchBox.classList.add("hidden");
-  renderList();
+  renderAll();
 }
 
 document.getElementById("addBtn").addEventListener("click", () => {
   const name = itemSearch.value.trim();
   if (!name) return;
+  const market = getTargetMarket();
 
   let item = null;
   if (selectedSuggestionId) {
@@ -505,8 +565,8 @@ document.getElementById("addBtn").addEventListener("click", () => {
   }
 
   if (item) {
-    const pos = getAisleForMarket(item, state.activeMarket);
-    addEntry({ itemId: item.id, name: item.name, aisle: pos.aisle, sort: pos.sort });
+    const pos = getAisleForMarket(item, market);
+    addEntry({ itemId: item.id, name: item.name, aisle: pos.aisle, sort: pos.sort, market });
   } else {
     noMatchName.textContent = name;
     noMatchBox.classList.remove("hidden");
@@ -516,6 +576,7 @@ document.getElementById("addBtn").addEventListener("click", () => {
 document.getElementById("createAndAddBtn").addEventListener("click", () => {
   const name = itemSearch.value.trim();
   if (!name) return;
+  const market = getTargetMarket();
   const aisle = newAisle.value.trim() || "Sonstiges";
   const sort = Number(newSortOrder.value) || 99;
   const newItem = {
@@ -525,26 +586,32 @@ document.getElementById("createAndAddBtn").addEventListener("click", () => {
     defaultAisle: aisle,
     defaultSort: sort,
     marketOverrides: {
-      [state.activeMarket]: { aisle, sort }
+      [market]: { aisle, sort }
     }
   };
   state.items.push(newItem);
-  addEntry({ itemId: newItem.id, name, aisle, sort });
+  addEntry({ itemId: newItem.id, name, aisle, sort, market });
 });
 
 document.getElementById("addOtherBtn").addEventListener("click", () => {
   const name = itemSearch.value.trim();
   if (!name) return;
-  addEntry({ itemId: null, name, aisle: "Sonstiges", sort: 999 });
+  addEntry({ itemId: null, name, aisle: "Sonstiges", sort: 999, market: getTargetMarket() });
 });
 
-function renderList() {
+function renderList(counts) {
+  const current = ensureActiveMarket(counts);
+  if (!current) {
+    shoppingListContainer.innerHTML = `<p class="muted">Keine offenen Einkaufslisten vorhanden. Sobald du ein Item für einen Markt hinzufügst, erscheint er oben.</p>`;
+    return;
+  }
+
   const entries = state.list
-    .filter(x => x.market === state.activeMarket)
-    .sort((a, b) => (a.sort - b.sort) || a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name));
+    .filter(x => x.market === current)
+    .sort((a, b) => Number(a.checked) - Number(b.checked) || (a.sort - b.sort) || a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name));
 
   if (!entries.length) {
-    shoppingListContainer.innerHTML = `<p class="muted">Noch keine Artikel für <strong>${state.activeMarket}</strong> eingetragen.</p>`;
+    shoppingListContainer.innerHTML = `<p class="muted">Noch keine Artikel für <strong>${current}</strong> eingetragen.</p>`;
     return;
   }
 
@@ -579,7 +646,7 @@ function renderList() {
     el.querySelector(".toggle-check").addEventListener("change", (e) => {
       item.checked = e.target.checked;
       saveState();
-      renderList();
+      renderAll();
     });
     el.querySelector(".note-input").addEventListener("input", (e) => {
       item.note = e.target.value;
@@ -588,15 +655,16 @@ function renderList() {
     el.querySelector(".del-item").addEventListener("click", () => {
       state.list = state.list.filter(x => x.id !== id);
       saveState();
-      renderList();
+      renderAll();
     });
   });
 }
 
 document.getElementById("clearCheckedBtn").addEventListener("click", () => {
+  if (!state.activeMarket) return;
   state.list = state.list.filter(x => !(x.market === state.activeMarket && x.checked));
   saveState();
-  renderList();
+  renderAll();
 });
 
 // Märkte & DB-Tab
@@ -604,11 +672,10 @@ document.getElementById("addMarketBtn").addEventListener("click", () => {
   const m = document.getElementById("newMarketInput").value.trim();
   if (!m || state.markets.includes(m)) return;
   state.markets.push(m);
-  state.activeMarket = m;
   document.getElementById("newMarketInput").value = "";
   saveState();
-  renderMarkets();
-  renderList();
+  renderTargetMarketSelect();
+  renderAll();
 });
 
 function renderDb() {
@@ -670,18 +737,29 @@ document.getElementById("importJsonBtn").addEventListener("click", async () => {
   const file = document.getElementById("jsonFile").files[0];
   if (!file) return alert("Bitte Backup-Datei wählen.");
   const text = await file.text();
-  state = JSON.parse(text);
+  const parsed = JSON.parse(text);
+  state = {
+    markets: Array.isArray(parsed.markets) ? parsed.markets : [...defaultState.markets],
+    activeMarket: parsed.activeMarket ?? null,
+    items: Array.isArray(parsed.items) ? parsed.items : [...defaultState.items],
+    list: Array.isArray(parsed.list) ? parsed.list : []
+  };
   saveState();
-  renderMarkets();
-  renderList();
+  renderAll();
   renderDb();
   alert("Backup geladen.");
 });
 
+function renderAll() {
+  const counts = getOpenCountsByMarket();
+  renderActiveMarkets(counts);
+  renderTargetMarketSelect();
+  renderList(counts);
+}
+
 // Init
 fillGhInputs();
-renderMarkets();
-renderList();
+renderAll();
 </script>
 </body>
 </html>
