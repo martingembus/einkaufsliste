@@ -26,11 +26,13 @@
     select, input, button, textarea {
       font-size: 0.95rem; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
     }
-    input[type="text"], input[type="number"], select, textarea { background: #fff; color: var(--text); }
+    input[type="text"], input[type="number"], input[type="password"], select, textarea { background: #fff; color: var(--text); }
     button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
     button:hover { background: var(--primary-hover); }
     button.secondary { background: #e8edf2; color: var(--text); }
     button.secondary:hover { background: #d5dde5; }
+    button.ok { background: var(--ok); color: #fff; }
+    button.ok:hover { background: #166e30; }
     button.danger { background: var(--danger); color: #fff; }
     .grow { flex: 1; min-width: 140px; }
     .small { width: 85px; }
@@ -65,19 +67,31 @@
     .tab-btn.active { background: var(--primary); color: #fff; }
     .hidden { display: none; }
     .modal-box { background: #f8fbff; border: 1px solid #b8d4ff; border-radius: 10px; padding: 10px; margin-top: 8px; }
+    .sync-status { font-size: 0.82rem; margin-top: 6px; color: var(--muted); }
+    .sync-status.error { color: var(--danger); }
+    .sync-status.ok { color: var(--ok); }
+    .quick-sync { display: flex; gap: 6px; align-items: center; }
+    .quick-sync button { padding: 6px 10px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
 <div class="container">
   <div class="card">
-    <div class="row" style="justify-content: space-between;">
-      <h1>🛒 Smarte Einkaufsliste</h1>
-      <select id="marketSelect" title="Aktiver Markt"></select>
+    <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+      <h1 style="margin:0;">🛒 Smarte Einkaufsliste</h1>
+      <div class="quick-sync">
+        <button id="quickLoadBtn" class="secondary" title="Daten aus GitHub laden">↓ Laden</button>
+        <button id="quickSaveBtn" class="ok" title="Daten in GitHub speichern">↑ Speichern</button>
+      </div>
+    </div>
+    <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+      <select id="marketSelect" class="grow" title="Aktiver Markt"></select>
     </div>
     <div class="tabs">
       <button class="tab-btn active" data-tab="list">Einkaufszettel</button>
       <button class="tab-btn" data-tab="db">Datenbank & Märkte</button>
     </div>
+    <div id="globalSyncStatus" class="sync-status"></div>
   </div>
 
   <!-- TAB 1: EINKAUFSZETTEL -->
@@ -128,6 +142,30 @@
   <!-- TAB 2: DATENBANK & IMPORT -->
   <div id="tab-db" class="container hidden" style="padding:0;">
     <div class="card">
+      <h2>☁️ GitHub-Sync (privates Repo)</h2>
+      <p class="muted" style="margin-top:0;">
+        Der Token wird <strong>nur lokal</strong> auf diesem Gerät gespeichert.
+      </p>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="text" id="ghOwner" class="grow" placeholder="GitHub-Benutzername (z. B. martingembus)" />
+        <input type="text" id="ghRepo" class="grow" placeholder="Repo-Name (z. B. einkaufsliste-daten)" />
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="text" id="ghPath" class="grow" value="data.json" placeholder="Dateipfad (z. B. data.json)" />
+        <input type="text" id="ghBranch" class="small" value="main" placeholder="Branch" />
+      </div>
+      <div class="row" style="margin-bottom:8px;">
+        <input type="password" id="ghToken" class="grow" placeholder="Fine-Grained Token (github_pat_...)" />
+        <button id="saveGhConfigBtn" class="secondary">Zugangsdaten merken</button>
+      </div>
+      <div class="row">
+        <button id="ghLoadBtn" class="secondary">↓ Aus GitHub laden</button>
+        <button id="ghSaveBtn" class="ok">↑ In GitHub speichern</button>
+      </div>
+      <div id="ghStatus" class="sync-status"></div>
+    </div>
+
+    <div class="card">
       <h2>Märkte verwalten</h2>
       <div class="row">
         <input type="text" id="newMarketInput" class="grow" placeholder="Neuer Markt (z. B. Lidl, Wochenmarkt)" />
@@ -162,12 +200,12 @@
 
 <script>
 const STORAGE_KEY = "einkaufsliste_db_v1";
+const GH_CONFIG_KEY = "einkaufsliste_gh_config_v1";
 
 // Standard-Startdaten
 const defaultState = {
   markets: ["HIT Hildesheim", "Aldi", "Wochenmarkt"],
   activeMarket: "HIT Hildesheim",
-  // items: { id, name, unit, defaultAisle, defaultSort, marketOverrides: { [market]: { aisle, sort } } }
   items: [
     { id: "i1", name: "Äpfel", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 10, marketOverrides: {} },
     { id: "i2", name: "Tomaten", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 12, marketOverrides: {} },
@@ -175,7 +213,6 @@ const defaultState = {
     { id: "i4", name: "Räuchertofu", unit: "g", defaultAisle: "Kühlregal", defaultSort: 40, marketOverrides: {} },
     { id: "i5", name: "Roggenmehl Type 1150", unit: "g", defaultAisle: "Backzutaten", defaultSort: 50, marketOverrides: {} }
   ],
-  // list: { id, itemId, name, market, qty, unit, aisle, sort, note, checked }
   list: []
 };
 
@@ -205,6 +242,144 @@ function getAisleForMarket(item, market) {
   return { aisle: item.defaultAisle || "Sonstiges", sort: Number(item.defaultSort ?? 999) };
 }
 
+// UTF-8 sichere Base64-Helfer für Umlaute in der GitHub-API
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str);
+  let binary = "";
+  bytes.forEach(b => binary += String.fromCharCode(b));
+  return btoa(binary);
+}
+
+function base64ToUtf8(b64) {
+  const binary = atob(b64.replace(/\s/g, ""));
+  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function setSyncStatus(msg, type = "") {
+  const g = document.getElementById("globalSyncStatus");
+  const d = document.getElementById("ghStatus");
+  [g, d].forEach(el => {
+    if (!el) return;
+    el.textContent = msg;
+    el.className = "sync-status" + (type ? " " + type : "");
+  });
+}
+
+function loadGhConfig() {
+  try {
+    const raw = localStorage.getItem(GH_CONFIG_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { owner: "", repo: "", path: "data.json", branch: "main", token: "" };
+}
+
+function saveGhConfigFromInputs() {
+  const cfg = {
+    owner: document.getElementById("ghOwner").value.trim(),
+    repo: document.getElementById("ghRepo").value.trim(),
+    path: document.getElementById("ghPath").value.trim() || "data.json",
+    branch: document.getElementById("ghBranch").value.trim() || "main",
+    token: document.getElementById("ghToken").value.trim()
+  };
+  localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(cfg));
+  return cfg;
+}
+
+function fillGhInputs() {
+  const cfg = loadGhConfig();
+  document.getElementById("ghOwner").value = cfg.owner;
+  document.getElementById("ghRepo").value = cfg.repo;
+  document.getElementById("ghPath").value = cfg.path || "data.json";
+  document.getElementById("ghBranch").value = cfg.branch || "main";
+  document.getElementById("ghToken").value = cfg.token;
+}
+
+async function githubLoad() {
+  const cfg = saveGhConfigFromInputs();
+  if (!cfg.owner || !cfg.repo || !cfg.token) {
+    setSyncStatus("Bitte unter „Datenbank & Märkte“ Benutzername, Repo und Token eintragen.", "error");
+    return;
+  }
+  setSyncStatus("Lade aus GitHub...");
+  const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}?ref=${encodeURIComponent(cfg.branch)}`;
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "Authorization": `Bearer ${cfg.token}`,
+        "Accept": "application/vnd.github+json"
+      }
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    }
+    const json = await res.json();
+    const content = base64ToUtf8(json.content);
+    const parsed = JSON.parse(content);
+    if (parsed && Array.isArray(parsed.markets) && Array.isArray(parsed.items)) {
+      state = parsed;
+      saveState();
+      renderMarkets();
+      renderList();
+      renderDb();
+      setSyncStatus(`Erfolgreich aus GitHub geladen (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
+    } else {
+      setSyncStatus("Datei in GitHub ist noch leer oder hat ein anderes Format.", "error");
+    }
+  } catch (err) {
+    setSyncStatus("Fehler beim Laden: " + err.message, "error");
+  }
+}
+
+async function githubSave() {
+  const cfg = saveGhConfigFromInputs();
+  if (!cfg.owner || !cfg.repo || !cfg.token) {
+    setSyncStatus("Bitte unter „Datenbank & Märkte“ Benutzername, Repo und Token eintragen.", "error");
+    return;
+  }
+  setSyncStatus("Speichere in GitHub...");
+  const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}`;
+  try {
+    // 1. Aktuelles sha abfragen (falls Datei schon existiert)
+    let sha = undefined;
+    const getRes = await fetch(`${url}?ref=${encodeURIComponent(cfg.branch)}`, {
+      headers: {
+        "Authorization": `Bearer ${cfg.token}`,
+        "Accept": "application/vnd.github+json"
+      }
+    });
+    if (getRes.ok) {
+      const existing = await getRes.json();
+      sha = existing.sha;
+    }
+
+    // 2. Datei aktualisieren
+    const body = {
+      message: `Einkaufsliste aktualisiert (${new Date().toLocaleString("de-DE")})`,
+      content: utf8ToBase64(JSON.stringify(state, null, 2)),
+      branch: cfg.branch
+    };
+    if (sha) body.sha = sha;
+
+    const putRes = await fetch(url, {
+      method: "PUT",
+      headers: {
+        "Authorization": `Bearer ${cfg.token}`,
+        "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
+    });
+    if (!putRes.ok) {
+      const errData = await putRes.json().catch(() => ({}));
+      throw new Error(`HTTP ${putRes.status}: ${errData.message || putRes.statusText}`);
+    }
+    setSyncStatus(`Erfolgreich in GitHub gespeichert (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
+  } catch (err) {
+    setSyncStatus("Fehler beim Speichern: " + err.message, "error");
+  }
+}
+
 // Elemente
 const marketSelect = document.getElementById("marketSelect");
 const activeMarketLabel = document.getElementById("activeMarketLabel");
@@ -218,6 +393,16 @@ const noMatchName = document.getElementById("noMatchName");
 const newSortOrder = document.getElementById("newSortOrder");
 const newAisle = document.getElementById("newAisle");
 const shoppingListContainer = document.getElementById("shoppingListContainer");
+
+// GitHub-Buttons
+document.getElementById("saveGhConfigBtn").addEventListener("click", () => {
+  saveGhConfigFromInputs();
+  setSyncStatus("GitHub-Zugangsdaten lokal gespeichert.", "ok");
+});
+document.getElementById("ghLoadBtn").addEventListener("click", githubLoad);
+document.getElementById("ghSaveBtn").addEventListener("click", githubSave);
+document.getElementById("quickLoadBtn").addEventListener("click", githubLoad);
+document.getElementById("quickSaveBtn").addEventListener("click", githubSave);
 
 // Tabs
 document.querySelectorAll(".tab-btn").forEach(btn => {
@@ -494,6 +679,7 @@ document.getElementById("importJsonBtn").addEventListener("click", async () => {
 });
 
 // Init
+fillGhInputs();
 renderMarkets();
 renderList();
 </script>
