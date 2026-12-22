@@ -736,10 +736,46 @@ document.getElementById("addOtherBtn").addEventListener("click", () => {
 });
 
 function renderList(counts) {
-  const current = ensureActiveMarket(counts);
-  if (!current) {
-    shoppingListContainer.innerHTML = `<p class="muted">Keine offenen Einkaufslisten vorhanden.</p>`;
-    return;
+  html += `
+      <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
+        <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
+        <div class="item-body">
+          <div class="item-title">
+            ${entry.qty} ${escapeHtml(entry.unit)} ${escapeHtml(entry.name)}
+            <span class="badge">${escapeHtml(entry.market)}</span>
+          </div>
+          <input type="text" class="note-input" placeholder="${isReadonly ? "" : "Bemerkung..."}" value="${escapeHtml(entry.note)}" ${isReadonly ? "disabled" : ""} />
+        </div>
+        ${isReadonly ? "" : `<button class="secondary del-item small-btn" title="Entfernen">✕</button>`}
+      </div>
+    `;
+  });
+
+  shoppingListContainer.innerHTML = html;
+
+  shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
+    const id = el.dataset.id;
+    const item = state.list.find(x => x.id === id);
+
+    // Abhaken ist immer erlaubt (auch im Read-only-Modus)
+    el.querySelector(".toggle-check").addEventListener("change", (e) => {
+      item.checked = e.target.checked;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderAll();
+    });
+
+    if (!isReadonly) {
+      el.querySelector(".note-input").addEventListener("input", (e) => {
+        item.note = e.target.value;
+        saveState();
+      });
+      el.querySelector(".del-item").addEventListener("click", () => {
+        state.list = state.list.filter(x => x.id !== id);
+        saveState();
+        renderAll();
+      });
+    }
+  });
   }
 
   const entries = state.list
