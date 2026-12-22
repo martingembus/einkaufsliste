@@ -33,7 +33,7 @@
     button.secondary:hover { background: #d5dde5; }
     button.ok { background: var(--ok); color: #fff; }
     button.ok:hover { background: #166e30; }
-    button.danger { background: var(--danger); color: #fff; }
+    button.small-btn { padding: 5px 8px; font-size: 0.82rem; }
     .grow { flex: 1; min-width: 140px; }
     .small { width: 85px; }
     .market-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -69,7 +69,7 @@
       width: 100%; margin-top: 4px; padding: 4px 8px; font-size: 0.85rem; border: 1px dashed var(--border); background: #fafbfd;
     }
     .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
-    .tab-btn { background: #e8edf2; color: var(--text); flex: 1; }
+    .tab-btn { background: #e8edf2; color: var(--text); flex: 1; padding: 9px 6px; font-size: 0.9rem; }
     .tab-btn.active { background: var(--primary); color: #fff; }
     .hidden { display: none; }
     .modal-box { background: #f8fbff; border: 1px solid #b8d4ff; border-radius: 10px; padding: 10px; margin-top: 8px; }
@@ -78,6 +78,30 @@
     .sync-status.ok { color: var(--ok); }
     .quick-sync { display: flex; gap: 6px; align-items: center; }
     .quick-sync button { padding: 6px 10px; font-size: 0.85rem; }
+
+    /* Drag & Drop Kategorien */
+    .cat-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+    .cat-row {
+      display: flex; align-items: center; gap: 8px; padding: 9px 10px;
+      background: #f8fafc; border: 1px solid var(--border); border-radius: 8px;
+      cursor: grab; user-select: none;
+    }
+    .cat-row.dragging { opacity: 0.45; border-style: dashed; }
+    .cat-row.drag-over { border-color: var(--primary); background: #eef5ff; }
+    .cat-row.fixed { background: #eef2f5; cursor: default; color: var(--muted); font-style: italic; }
+    .drag-handle { font-size: 1.1rem; color: var(--muted); padding: 0 4px; }
+    .cat-name { flex: 1; font-weight: 600; }
+
+    /* Stammdaten Markt-Zuordnung */
+    .db-item-card {
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin-bottom: 8px; background: #fafbfd;
+    }
+    .db-mapping-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin-top: 8px;
+    }
+    .db-mapping-row { display: flex; flex-direction: column; gap: 2px; }
+    .db-mapping-row label { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+    .db-mapping-row select { padding: 5px 7px; font-size: 0.85rem; }
   </style>
 </head>
 <body>
@@ -96,6 +120,7 @@
 
     <div class="tabs">
       <button class="tab-btn active" data-tab="list">Einkaufszettel</button>
+      <button class="tab-btn" data-tab="categories">Kategorien</button>
       <button class="tab-btn" data-tab="db">Datenbank & Märkte</button>
     </div>
     <div id="globalSyncStatus" class="sync-status"></div>
@@ -128,10 +153,11 @@
 
       <!-- Dialog wenn kein Treffer passt -->
       <div id="noMatchBox" class="modal-box hidden">
-        <div class="muted" style="margin-bottom:6px;">Nichts Passendes in der Datenbank gefunden für <strong id="noMatchName"></strong>.</div>
+        <div class="muted" style="margin-bottom:6px;">
+          Nichts Passendes in der Datenbank gefunden für <strong id="noMatchName"></strong> (Markt: <strong id="noMatchMarket"></strong>).
+        </div>
         <div class="row">
-          <input type="number" id="newSortOrder" class="small" value="99" title="Sortiernummer" placeholder="Nr." />
-          <input type="text" id="newAisle" class="grow" placeholder="Gang / Bereich (z. B. Obst & Gemüse)" />
+          <select id="newCategorySelect" class="grow" title="Kategorie für diesen Markt"></select>
         </div>
         <div class="row" style="margin-top:8px;">
           <button id="createAndAddBtn">In Datenbank anlegen & hinzufügen</button>
@@ -149,7 +175,25 @@
     </div>
   </div>
 
-  <!-- TAB 2: DATENBANK & IMPORT -->
+  <!-- TAB 2: KATEGORIEN PRO MARKT (DRAG & DROP) -->
+  <div id="tab-categories" class="container hidden" style="padding:0;">
+    <div class="card">
+      <h2>Kategorien & Reihenfolge pro Markt</h2>
+      <p class="muted" style="margin-top:0;">
+        Wähle einen Markt, lege eigene Kategorien an und ziehe sie per <strong>Drag &amp; Drop</strong> (oder mit ↑/↓) in die Reihenfolge deines Laufwegs. <strong>Sonstiges</strong> steht immer ganz unten.
+      </p>
+      <div class="row" style="margin-bottom:10px;">
+        <select id="catMarketSelect" class="grow"></select>
+      </div>
+      <div class="row">
+        <input type="text" id="newCatInput" class="grow" placeholder="Neue Kategorie (z. B. Obst & Gemüse, Kühlregal)..." />
+        <button id="addCatBtn">Kategorie anlegen</button>
+      </div>
+      <div id="categoryListContainer" class="cat-list"></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: DATENBANK & IMPORT -->
   <div id="tab-db" class="container hidden" style="padding:0;">
     <div class="card">
       <h2>☁️ GitHub-Sync (privates Repo)</h2>
@@ -186,8 +230,7 @@
     <div class="card">
       <h2>Excel / CSV-Import & Backup</h2>
       <p class="muted" style="margin-top:0;">
-        Speichere deine Excel-Liste als <strong>CSV (Trennzeichen: ; oder ,)</strong> mit Spalten:
-        <code>Artikel;Gang;Sortiernummer;Einheit</code> (Reihenfolge flexibel).
+        CSV mit Spalten: <code>Artikel;Kategorie;Einheit</code> (ordnet die Kategorie in allen Märkten zu, falls sie noch fehlt).
       </p>
       <div class="row">
         <input type="file" id="csvFile" accept=".csv,.txt" />
@@ -203,45 +246,110 @@
 
     <div class="card">
       <h2>Stammdaten (<span id="dbCount">0</span> Artikel)</h2>
+      <p class="muted" style="margin-top:0;">
+        Hier kannst du jedes Item pro Markt einer eigenen Kategorie zuordnen.
+      </p>
       <div id="dbList"></div>
     </div>
   </div>
 </div>
 
 <script>
-const STORAGE_KEY = "einkaufsliste_db_v1";
+const STORAGE_KEY = "einkaufsliste_db_v2";
 const GH_CONFIG_KEY = "einkaufsliste_gh_config_v1";
+const OTHER_CAT = "Sonstiges";
 
 const defaultState = {
   markets: ["HIT Hildesheim", "Aldi", "Wochenmarkt"],
   activeMarket: null,
+  catMarket: "HIT Hildesheim",
+  // categoriesByMarket: { [market]: ["Obst & Gemüse", "Kühlregal", ..., "Sonstiges"] }
+  categoriesByMarket: {
+    "HIT Hildesheim": ["Obst & Gemüse", "Backwaren", "Kühlregal", "Getränke", "Backzutaten", OTHER_CAT],
+    "Aldi": ["Obst & Gemüse", "Kühlregal", "Aktionsware", "Getränke", OTHER_CAT],
+    "Wochenmarkt": ["Obst & Gemüse", "Brot & Brötchen", "Käse & Aufstriche", OTHER_CAT]
+  },
+  // items: { id, name, unit, marketCategories: { [market]: "KategorieName" } }
   items: [
-    { id: "i1", name: "Äpfel", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 10, marketOverrides: {} },
-    { id: "i2", name: "Tomaten", unit: "g", defaultAisle: "Obst & Gemüse", defaultSort: 12, marketOverrides: {} },
-    { id: "i3", name: "Hafermilch", unit: "Stk", defaultAisle: "Getränke / Kühl", defaultSort: 30, marketOverrides: {} },
-    { id: "i4", name: "Räuchertofu", unit: "g", defaultAisle: "Kühlregal", defaultSort: 40, marketOverrides: {} },
-    { id: "i5", name: "Roggenmehl Type 1150", unit: "g", defaultAisle: "Backzutaten", defaultSort: 50, marketOverrides: {} }
+    { id: "i1", name: "Äpfel", unit: "g", marketCategories: { "HIT Hildesheim": "Obst & Gemüse", "Aldi": "Obst & Gemüse", "Wochenmarkt": "Obst & Gemüse" } },
+    { id: "i2", name: "Tomaten", unit: "g", marketCategories: { "HIT Hildesheim": "Obst & Gemüse", "Aldi": "Obst & Gemüse", "Wochenmarkt": "Obst & Gemüse" } },
+    { id: "i3", name: "Hafermilch", unit: "Stk", marketCategories: { "HIT Hildesheim": "Getränke", "Aldi": "Getränke" } },
+    { id: "i4", name: "Räuchertofu", unit: "g", marketCategories: { "HIT Hildesheim": "Kühlregal", "Aldi": "Kühlregal" } },
+    { id: "i5", name: "Roggenmehl Type 1150", unit: "g", marketCategories: { "HIT Hildesheim": "Backzutaten" } }
   ],
+  // list: { id, itemId, name, market, qty, unit, category, note, checked }
   list: []
 };
 
 let state = loadState();
 let selectedSuggestionId = null;
+let dragSourceIndex = null;
+
+function normalizeState(raw) {
+  const s = {
+    markets: Array.isArray(raw.markets) && raw.markets.length ? raw.markets : [...defaultState.markets],
+    activeMarket: raw.activeMarket ?? null,
+    catMarket: raw.catMarket || null,
+    categoriesByMarket: raw.categoriesByMarket && typeof raw.categoriesByMarket === "object" ? raw.categoriesByMarket : {},
+    items: Array.isArray(raw.items) ? raw.items : [],
+    list: Array.isArray(raw.list) ? raw.list : []
+  };
+  if (!s.catMarket || !s.markets.includes(s.catMarket)) s.catMarket = s.markets[0];
+  s.markets.forEach(m => ensureMarketCategories(s, m));
+  // Migration alter Items (falls aus v1 geladen)
+  s.items.forEach(item => {
+    if (!item.marketCategories || typeof item.marketCategories !== "object") {
+      item.marketCategories = {};
+      if (item.defaultAisle) {
+        s.markets.forEach(m => {
+          item.marketCategories[m] = item.defaultAisle;
+          addCategoryToMarket(s, m, item.defaultAisle);
+        });
+      }
+    }
+  });
+  return s;
+}
+
+function ensureMarketCategories(s, market) {
+  if (!Array.isArray(s.categoriesByMarket[market])) {
+    s.categoriesByMarket[market] = [OTHER_CAT];
+  }
+  const filtered = s.categoriesByMarket[market].filter(c => c && c !== OTHER_CAT);
+  filtered.push(OTHER_CAT);
+  s.categoriesByMarket[market] = [...new Set(filtered)];
+  return s.categoriesByMarket[market];
+}
+
+function addCategoryToMarket(s, market, catName) {
+  const name = (catName || "").trim();
+  if (!name || name === OTHER_CAT) return;
+  const list = ensureMarketCategories(s, market);
+  if (!list.includes(name)) {
+    const idx = list.indexOf(OTHER_CAT);
+    list.splice(idx >= 0 ? idx : list.length, 0, name);
+  }
+}
+
+function getCategoryForItem(item, market) {
+  const cats = ensureMarketCategories(state, market);
+  const assigned = item?.marketCategories?.[market];
+  if (assigned && cats.includes(assigned)) return assigned;
+  return OTHER_CAT;
+}
+
+function getCategorySortIndex(market, catName) {
+  const cats = ensureMarketCategories(state, market);
+  const idx = cats.indexOf(catName);
+  return idx >= 0 ? idx : cats.length - 1;
+}
 
 function loadState() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      return {
-        markets: Array.isArray(parsed.markets) ? parsed.markets : [...defaultState.markets],
-        activeMarket: parsed.activeMarket ?? null,
-        items: Array.isArray(parsed.items) ? parsed.items : [...defaultState.items],
-        list: Array.isArray(parsed.list) ? parsed.list : []
-      };
-    }
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("einkaufsliste_db_v1");
+    if (raw) return normalizeState(JSON.parse(raw));
   } catch (e) {}
-  return structuredClone(defaultState);
+  return normalizeState(structuredClone(defaultState));
 }
 
 function saveState() {
@@ -252,11 +360,8 @@ function uid() {
   return "id_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
 }
 
-function getAisleForMarket(item, market) {
-  if (item.marketOverrides && item.marketOverrides[market]) {
-    return item.marketOverrides[market];
-  }
-  return { aisle: item.defaultAisle || "Sonstiges", sort: Number(item.defaultSort ?? 999) };
+function escapeHtml(str) {
+  return String(str ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function getOpenCountsByMarket() {
@@ -270,9 +375,7 @@ function getOpenCountsByMarket() {
 }
 
 function ensureActiveMarket(counts) {
-  if (state.activeMarket && counts.has(state.activeMarket)) {
-    return state.activeMarket;
-  }
+  if (state.activeMarket && counts.has(state.activeMarket)) return state.activeMarket;
   const firstOpen = counts.keys().next().value;
   state.activeMarket = firstOpen || null;
   return state.activeMarket;
@@ -285,7 +388,6 @@ function utf8ToBase64(str) {
   bytes.forEach(b => binary += String.fromCharCode(b));
   return btoa(binary);
 }
-
 function base64ToUtf8(b64) {
   const binary = atob(b64.replace(/\s/g, ""));
   const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
@@ -293,9 +395,8 @@ function base64ToUtf8(b64) {
 }
 
 function setSyncStatus(msg, type = "") {
-  const g = document.getElementById("globalSyncStatus");
-  const d = document.getElementById("ghStatus");
-  [g, d].forEach(el => {
+  ["globalSyncStatus", "ghStatus"].forEach(id => {
+    const el = document.getElementById(id);
     if (!el) return;
     el.textContent = msg;
     el.className = "sync-status" + (type ? " " + type : "");
@@ -341,27 +442,15 @@ async function githubLoad() {
   const url = `https://api.github.com/repos/${cfg.owner}/${cfg.repo}/contents/${cfg.path}?ref=${encodeURIComponent(cfg.branch)}`;
   try {
     const res = await fetch(url, {
-      headers: {
-        "Authorization": `Bearer ${cfg.token}`,
-        "Accept": "application/vnd.github+json"
-      }
+      headers: { "Authorization": `Bearer ${cfg.token}`, "Accept": "application/vnd.github+json" }
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     const json = await res.json();
     const parsed = JSON.parse(base64ToUtf8(json.content));
-    if (parsed && Array.isArray(parsed.markets) && Array.isArray(parsed.items)) {
-      state = {
-        markets: parsed.markets,
-        activeMarket: parsed.activeMarket ?? null,
-        items: parsed.items,
-        list: Array.isArray(parsed.list) ? parsed.list : []
-      };
-      saveState();
-      renderAll();
-      setSyncStatus(`Erfolgreich aus GitHub geladen (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
-    } else {
-      setSyncStatus("Datei in GitHub ist noch leer oder hat ein anderes Format.", "error");
-    }
+    state = normalizeState(parsed);
+    saveState();
+    renderAll();
+    setSyncStatus(`Erfolgreich aus GitHub geladen (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
   } catch (err) {
     setSyncStatus("Fehler beim Laden: " + err.message, "error");
   }
@@ -378,15 +467,9 @@ async function githubSave() {
   try {
     let sha = undefined;
     const getRes = await fetch(`${url}?ref=${encodeURIComponent(cfg.branch)}`, {
-      headers: {
-        "Authorization": `Bearer ${cfg.token}`,
-        "Accept": "application/vnd.github+json"
-      }
+      headers: { "Authorization": `Bearer ${cfg.token}`, "Accept": "application/vnd.github+json" }
     });
-    if (getRes.ok) {
-      const existing = await getRes.json();
-      sha = existing.sha;
-    }
+    if (getRes.ok) sha = (await getRes.json()).sha;
 
     const body = {
       message: `Einkaufsliste aktualisiert (${new Date().toLocaleString("de-DE")})`,
@@ -425,9 +508,11 @@ const itemNote = document.getElementById("itemNote");
 const suggestions = document.getElementById("suggestions");
 const noMatchBox = document.getElementById("noMatchBox");
 const noMatchName = document.getElementById("noMatchName");
-const newSortOrder = document.getElementById("newSortOrder");
-const newAisle = document.getElementById("newAisle");
+const noMatchMarket = document.getElementById("noMatchMarket");
+const newCategorySelect = document.getElementById("newCategorySelect");
 const shoppingListContainer = document.getElementById("shoppingListContainer");
+const catMarketSelect = document.getElementById("catMarketSelect");
+const categoryListContainer = document.getElementById("categoryListContainer");
 
 // GitHub-Buttons
 document.getElementById("saveGhConfigBtn").addEventListener("click", () => {
@@ -446,50 +531,44 @@ document.querySelectorAll(".tab-btn").forEach(btn => {
     btn.classList.add("active");
     const target = btn.dataset.tab;
     document.getElementById("tab-list").classList.toggle("hidden", target !== "list");
+    document.getElementById("tab-categories").classList.toggle("hidden", target !== "categories");
     document.getElementById("tab-db").classList.toggle("hidden", target !== "db");
+    if (target === "categories") renderCategoriesTab();
     if (target === "db") renderDb();
   });
 });
 
 function renderTargetMarketSelect() {
-  const preferred = state.activeMarket || state.markets[0] || "";
-  targetMarketSelect.innerHTML = "";
-  state.markets.forEach(m => {
-    const opt = document.createElement("option");
-    opt.value = m;
-    opt.textContent = `Für Markt: ${m}`;
-    if (m === preferred) opt.selected = true;
-    targetMarketSelect.appendChild(opt);
-  });
+  const prev = targetMarketSelect.value || state.activeMarket || state.markets[0] || "";
+  targetMarketSelect.innerHTML = state.markets.map(m =>
+    `<option value="${escapeHtml(m)}" ${m === prev ? "selected" : ""}>Für Markt: ${escapeHtml(m)}</option>`
+  ).join("");
+}
+
+function getTargetMarket() {
+  return targetMarketSelect.value || state.activeMarket || state.markets[0] || "";
 }
 
 function renderActiveMarkets(counts) {
   const current = ensureActiveMarket(counts);
   const openMarkets = state.markets.filter(m => counts.has(m));
-
   if (!openMarkets.length) {
     activeMarketPills.innerHTML = `<span class="muted">Aktuell hat kein Markt offene Artikel. Lege unten ein Item für einen Markt fest.</span>`;
   } else {
     activeMarketPills.innerHTML = openMarkets.map(m => {
       const count = counts.get(m);
-      const isActive = m === current;
-      return `<button class="pill ${isActive ? "active" : ""}" data-market="${m.replace(/"/g, "&quot;")}">${m} (${count})</button>`;
+      return `<button class="pill ${m === current ? "active" : ""}" data-market="${escapeHtml(m)}">${escapeHtml(m)} (${count})</button>`;
     }).join("");
-
     activeMarketPills.querySelectorAll(".pill").forEach(pill => {
       pill.addEventListener("click", () => {
         state.activeMarket = pill.dataset.market;
+        targetMarketSelect.value = state.activeMarket;
         saveState();
         renderAll();
       });
     });
   }
-
   activeMarketLabel.textContent = current || "Kein aktiver Markt";
-}
-
-function getTargetMarket() {
-  return targetMarketSelect.value || state.activeMarket || state.markets[0] || "Sonstiges";
 }
 
 // Suche & Vorschläge
@@ -508,10 +587,10 @@ itemSearch.addEventListener("input", () => {
     return;
   }
   suggestions.innerHTML = matches.map(m => {
-    const pos = getAisleForMarket(m, market);
+    const cat = getCategoryForItem(m, market);
     return `<div class="suggestion-item" data-id="${m.id}">
-      <span><strong>${m.name}</strong> <span class="muted">(${m.unit})</span></span>
-      <span class="muted">${pos.sort} · ${pos.aisle}</span>
+      <span><strong>${escapeHtml(m.name)}</strong> <span class="muted">(${escapeHtml(m.unit)})</span></span>
+      <span class="muted">${escapeHtml(cat)}</span>
     </div>`;
   }).join("");
   suggestions.style.display = "block";
@@ -528,7 +607,7 @@ suggestions.addEventListener("click", (e) => {
   suggestions.style.display = "none";
 });
 
-function addEntry({ itemId, name, aisle, sort, market }) {
+function addEntry({ itemId, name, category, market }) {
   state.list.push({
     id: uid(),
     itemId,
@@ -536,8 +615,7 @@ function addEntry({ itemId, name, aisle, sort, market }) {
     market,
     qty: Number(itemQty.value) || 1,
     unit: itemUnit.value,
-    aisle: aisle || "Sonstiges",
-    sort: Number(sort ?? 999),
+    category: category || OTHER_CAT,
     note: itemNote.value.trim(),
     checked: false
   });
@@ -565,10 +643,13 @@ document.getElementById("addBtn").addEventListener("click", () => {
   }
 
   if (item) {
-    const pos = getAisleForMarket(item, market);
-    addEntry({ itemId: item.id, name: item.name, aisle: pos.aisle, sort: pos.sort, market });
+    const category = getCategoryForItem(item, market);
+    addEntry({ itemId: item.id, name: item.name, category, market });
   } else {
     noMatchName.textContent = name;
+    noMatchMarket.textContent = market;
+    const cats = ensureMarketCategories(state, market);
+    newCategorySelect.innerHTML = cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
     noMatchBox.classList.remove("hidden");
   }
 });
@@ -577,26 +658,21 @@ document.getElementById("createAndAddBtn").addEventListener("click", () => {
   const name = itemSearch.value.trim();
   if (!name) return;
   const market = getTargetMarket();
-  const aisle = newAisle.value.trim() || "Sonstiges";
-  const sort = Number(newSortOrder.value) || 99;
+  const category = newCategorySelect.value || OTHER_CAT;
   const newItem = {
     id: uid(),
     name,
     unit: itemUnit.value,
-    defaultAisle: aisle,
-    defaultSort: sort,
-    marketOverrides: {
-      [market]: { aisle, sort }
-    }
+    marketCategories: { [market]: category }
   };
   state.items.push(newItem);
-  addEntry({ itemId: newItem.id, name, aisle, sort, market });
+  addEntry({ itemId: newItem.id, name, category, market });
 });
 
 document.getElementById("addOtherBtn").addEventListener("click", () => {
   const name = itemSearch.value.trim();
   if (!name) return;
-  addEntry({ itemId: null, name, aisle: "Sonstiges", sort: 999, market: getTargetMarket() });
+  addEntry({ itemId: null, name, category: OTHER_CAT, market: getTargetMarket() });
 });
 
 function renderList(counts) {
@@ -608,32 +684,33 @@ function renderList(counts) {
 
   const entries = state.list
     .filter(x => x.market === current)
-    .sort((a, b) => Number(a.checked) - Number(b.checked) || (a.sort - b.sort) || a.aisle.localeCompare(b.aisle) || a.name.localeCompare(b.name));
-
-  if (!entries.length) {
-    shoppingListContainer.innerHTML = `<p class="muted">Noch keine Artikel für <strong>${current}</strong> eingetragen.</p>`;
-    return;
-  }
+    .map(x => {
+      // Aktuelle Kategorie aus Stammdaten ziehen (falls im Tab "Kategorien"/"Datenbank" umgehängt)
+      const linked = x.itemId ? state.items.find(i => i.id === x.itemId) : null;
+      const effectiveCat = linked ? getCategoryForItem(linked, current) : (x.category || OTHER_CAT);
+      return { ...x, _cat: effectiveCat, _sort: getCategorySortIndex(current, effectiveCat) };
+    })
+    .sort((a, b) => Number(a.checked) - Number(b.checked) || a._sort - b._sort || a.name.localeCompare(b.name));
 
   let html = "";
-  let currentAisle = null;
+  let currentCat = null;
 
   entries.forEach(entry => {
-    if (entry.aisle !== currentAisle) {
-      currentAisle = entry.aisle;
-      html += `<div class="aisle-header">${entry.sort < 999 ? entry.sort + " · " : ""}${currentAisle}</div>`;
+    if (entry._cat !== currentCat) {
+      currentCat = entry._cat;
+      html += `<div class="aisle-header">${escapeHtml(currentCat)}</div>`;
     }
     html += `
       <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
         <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
         <div class="item-body">
           <div class="item-title">
-            ${entry.qty} ${entry.unit} ${entry.name}
-            <span class="badge">${entry.market}</span>
+            ${entry.qty} ${escapeHtml(entry.unit)} ${escapeHtml(entry.name)}
+            <span class="badge">${escapeHtml(entry.market)}</span>
           </div>
-          <input type="text" class="note-input" placeholder="Bemerkung..." value="${entry.note.replace(/"/g, "&quot;")}" />
+          <input type="text" class="note-input" placeholder="Bemerkung..." value="${escapeHtml(entry.note)}" />
         </div>
-        <button class="secondary del-item" title="Entfernen">✕</button>
+        <button class="secondary del-item small-btn" title="Entfernen">✕</button>
       </div>
     `;
   });
@@ -667,37 +744,169 @@ document.getElementById("clearCheckedBtn").addEventListener("click", () => {
   renderAll();
 });
 
+// TAB: KATEGORIEN PRO MARKT (DRAG & DROP)
+function renderCategoriesTab() {
+  if (!state.catMarket || !state.markets.includes(state.catMarket)) {
+    state.catMarket = state.markets[0];
+  }
+  catMarketSelect.innerHTML = state.markets.map(m =>
+    `<option value="${escapeHtml(m)}" ${m === state.catMarket ? "selected" : ""}>Markt: ${escapeHtml(m)}</option>`
+  ).join("");
+
+  const market = state.catMarket;
+  const cats = ensureMarketCategories(state, market);
+
+  categoryListContainer.innerHTML = cats.map((cat, idx) => {
+    const isFixed = cat === OTHER_CAT;
+    const isFirst = idx === 0;
+    const isLastMovable = idx === cats.length - 2;
+    return `
+      <div class="cat-row ${isFixed ? "fixed" : ""}" draggable="${!isFixed}" data-idx="${idx}">
+        <span class="drag-handle">${isFixed ? "🔒" : "⠿"}</span>
+        <span class="cat-name">${escapeHtml(cat)}${isFixed ? " (immer ganz unten)" : ""}</span>
+        ${isFixed ? "" : `
+          <button class="secondary small-btn move-up" ${isFirst ? "disabled" : ""} title="Nach oben">↑</button>
+          <button class="secondary small-btn move-down" ${isLastMovable ? "disabled" : ""} title="Nach unten">↓</button>
+          <button class="secondary small-btn del-cat" title="Löschen">✕</button>
+        `}
+      </div>
+    `;
+  }).join("");
+
+  // Events für Drag & Drop sowie Touch-Buttons
+  categoryListContainer.querySelectorAll(".cat-row:not(.fixed)").forEach(row => {
+    const idx = Number(row.dataset.idx);
+
+    row.addEventListener("dragstart", () => {
+      dragSourceIndex = idx;
+      row.classList.add("dragging");
+    });
+    row.addEventListener("dragend", () => {
+      row.classList.remove("dragging");
+      categoryListContainer.querySelectorAll(".cat-row").forEach(r => r.classList.remove("drag-over"));
+    });
+    row.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (dragSourceIndex !== null && dragSourceIndex !== idx) {
+        row.classList.add("drag-over");
+      }
+    });
+    row.addEventListener("dragleave", () => {
+      row.classList.remove("drag-over");
+    });
+    row.addEventListener("drop", (e) => {
+      e.preventDefault();
+      row.classList.remove("drag-over");
+      if (dragSourceIndex === null || dragSourceIndex === idx) return;
+      moveCategory(market, dragSourceIndex, idx);
+      dragSourceIndex = null;
+    });
+
+    row.querySelector(".move-up").addEventListener("click", () => {
+      if (idx > 0) moveCategory(market, idx, idx - 1);
+    });
+    row.querySelector(".move-down").addEventListener("click", () => {
+      if (idx < cats.length - 2) moveCategory(market, idx, idx + 1);
+    });
+    row.querySelector(".del-cat").addEventListener("click", () => {
+      const catName = cats[idx];
+      state.categoriesByMarket[market] = cats.filter(c => c !== catName);
+      // Betroffene Items in diesem Markt automatisch auf Sonstiges setzen
+      state.items.forEach(item => {
+        if (item.marketCategories?.[market] === catName) {
+          item.marketCategories[market] = OTHER_CAT;
+        }
+      });
+      saveState();
+      renderCategoriesTab();
+      renderList(getOpenCountsByMarket());
+    });
+  });
+}
+
+function moveCategory(market, fromIdx, toIdx) {
+  const cats = ensureMarketCategories(state, market).filter(c => c !== OTHER_CAT);
+  const [moved] = cats.splice(fromIdx, 1);
+  cats.splice(toIdx, 0, moved);
+  cats.push(OTHER_CAT);
+  state.categoriesByMarket[market] = cats;
+  saveState();
+  renderCategoriesTab();
+  renderList(getOpenCountsByMarket());
+}
+
+catMarketSelect.addEventListener("change", () => {
+  state.catMarket = catMarketSelect.value;
+  saveState();
+  renderCategoriesTab();
+});
+
+document.getElementById("addCatBtn").addEventListener("click", () => {
+  const name = document.getElementById("newCatInput").value.trim();
+  if (!name || name === OTHER_CAT) return;
+  addCategoryToMarket(state, state.catMarket, name);
+  document.getElementById("newCatInput").value = "";
+  saveState();
+  renderCategoriesTab();
+});
+
 // Märkte & DB-Tab
 document.getElementById("addMarketBtn").addEventListener("click", () => {
   const m = document.getElementById("newMarketInput").value.trim();
   if (!m || state.markets.includes(m)) return;
   state.markets.push(m);
+  ensureMarketCategories(state, m);
   document.getElementById("newMarketInput").value = "";
   saveState();
-  renderTargetMarketSelect();
   renderAll();
+  renderDb();
 });
 
 function renderDb() {
   document.getElementById("dbCount").textContent = state.items.length;
   const dbList = document.getElementById("dbList");
-  const sorted = [...state.items].sort((a, b) => a.defaultSort - b.defaultSort || a.name.localeCompare(b.name));
-  dbList.innerHTML = sorted.map(i => `
-    <div class="list-item">
-      <div class="item-body">
-        <strong>${i.name}</strong> <span class="muted">(${i.unit})</span><br/>
-        <span class="muted">Standard: ${i.defaultSort} · ${i.defaultAisle}</span>
+  const sorted = [...state.items].sort((a, b) => a.name.localeCompare(b.name));
+
+  dbList.innerHTML = sorted.map(item => `
+    <div class="db-item-card" data-id="${item.id}">
+      <div class="row" style="justify-content: space-between;">
+        <div><strong>${escapeHtml(item.name)}</strong> <span class="muted">(${escapeHtml(item.unit)})</span></div>
+        <button class="secondary small-btn del-db-item">Löschen</button>
       </div>
-      <button class="secondary" onclick="deleteDbItem('${i.id}')">Löschen</button>
+      <div class="db-mapping-grid">
+        ${state.markets.map(m => {
+          const cats = ensureMarketCategories(state, m);
+          const currentCat = getCategoryForItem(item, m);
+          return `
+            <div class="db-mapping-row">
+              <label>${escapeHtml(m)}</label>
+              <select class="item-cat-select" data-market="${escapeHtml(m)}">
+                ${cats.map(c => `<option value="${escapeHtml(c)}" ${c === currentCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
+              </select>
+            </div>
+          `;
+        }).join("")}
+      </div>
     </div>
   `).join("");
-}
 
-window.deleteDbItem = function(id) {
-  state.items = state.items.filter(i => i.id !== id);
-  saveState();
-  renderDb();
-};
+  dbList.querySelectorAll(".db-item-card").forEach(card => {
+    const item = state.items.find(i => i.id === card.dataset.id);
+    card.querySelector(".del-db-item").addEventListener("click", () => {
+      state.items = state.items.filter(i => i.id !== item.id);
+      saveState();
+      renderDb();
+    });
+    card.querySelectorAll(".item-cat-select").forEach(sel => {
+      sel.addEventListener("change", (e) => {
+        if (!item.marketCategories) item.marketCategories = {};
+        item.marketCategories[sel.dataset.market] = e.target.value;
+        saveState();
+        renderList(getOpenCountsByMarket());
+      });
+    });
+  });
+}
 
 // CSV Import
 document.getElementById("importCsvBtn").addEventListener("click", async () => {
@@ -711,11 +920,15 @@ document.getElementById("importCsvBtn").addEventListener("click", async () => {
     if (!parts[0]) return;
     if (idx === 0 && /artikel|name|produkt/i.test(parts[0])) return;
     const name = parts[0];
-    const aisle = parts[1] || "Sonstiges";
-    const sort = Number(parts[2]) || 99;
-    const unit = parts[3] || "Stk";
+    const cat = parts[1] || OTHER_CAT;
+    const unit = parts[2] || "Stk";
     if (!state.items.some(i => i.name.toLowerCase() === name.toLowerCase())) {
-      state.items.push({ id: uid(), name, unit, defaultAisle: aisle, defaultSort: sort, marketOverrides: {} });
+      const marketCategories = {};
+      state.markets.forEach(m => {
+        addCategoryToMarket(state, m, cat);
+        marketCategories[m] = cat;
+      });
+      state.items.push({ id: uid(), name, unit, marketCategories });
       count++;
     }
   });
@@ -737,13 +950,7 @@ document.getElementById("importJsonBtn").addEventListener("click", async () => {
   const file = document.getElementById("jsonFile").files[0];
   if (!file) return alert("Bitte Backup-Datei wählen.");
   const text = await file.text();
-  const parsed = JSON.parse(text);
-  state = {
-    markets: Array.isArray(parsed.markets) ? parsed.markets : [...defaultState.markets],
-    activeMarket: parsed.activeMarket ?? null,
-    items: Array.isArray(parsed.items) ? parsed.items : [...defaultState.items],
-    list: Array.isArray(parsed.list) ? parsed.list : []
-  };
+  state = normalizeState(JSON.parse(text));
   saveState();
   renderAll();
   renderDb();
