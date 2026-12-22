@@ -15,6 +15,9 @@
       --border: #d9e1e8;
       --danger: #d93025;
       --ok: #1e8e3e;
+      --warn-bg: #fff4e5;
+      --warn-text: #8a4b00;
+      --warn-border: #f5c98a;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); }
@@ -28,11 +31,13 @@
     }
     input[type="text"], input[type="number"], input[type="password"], select, textarea { background: #fff; color: var(--text); }
     button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
-    button:hover { background: var(--primary-hover); }
+    button:hover:not(:disabled) { background: var(--primary-hover); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     button.secondary { background: #e8edf2; color: var(--text); }
-    button.secondary:hover { background: #d5dde5; }
+    button.secondary:hover:not(:disabled) { background: #d5dde5; }
     button.ok { background: var(--ok); color: #fff; }
-    button.ok:hover { background: #166e30; }
+    button.ok:hover:not(:disabled) { background: #166e30; }
+    button.readonly-on { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
     button.small-btn { padding: 5px 8px; font-size: 0.82rem; }
     .grow { flex: 1; min-width: 140px; }
     .small { width: 85px; }
@@ -42,6 +47,11 @@
       background: #eef3f9; color: var(--text); font-size: 0.88rem; font-weight: 600; cursor: pointer;
     }
     .pill.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .readonly-badge {
+      display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+      background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); margin-left: 6px;
+      vertical-align: middle;
+    }
     .suggestions {
       margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; background: #fff;
       max-height: 200px; overflow-y: auto; display: none;
@@ -71,7 +81,7 @@
     .tabs { display: flex; gap: 6px; margin-bottom: 8px; }
     .tab-btn { background: #e8edf2; color: var(--text); flex: 1; padding: 9px 6px; font-size: 0.9rem; }
     .tab-btn.active { background: var(--primary); color: #fff; }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
     .modal-box { background: #f8fbff; border: 1px solid #b8d4ff; border-radius: 10px; padding: 10px; margin-top: 8px; }
     .sync-status { font-size: 0.82rem; margin-top: 6px; color: var(--muted); }
     .sync-status.error { color: var(--danger); }
@@ -108,7 +118,10 @@
 <div class="container">
   <div class="card">
     <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
-      <h1 style="margin:0;">🛒 Smarte Einkaufsliste</h1>
+      <h1 style="margin:0;">
+        🛒 Smarte Einkaufsliste
+        <span id="headerReadonlyBadge" class="readonly-badge hidden">🔒 Nur-Lese-Modus</span>
+      </h1>
       <div class="quick-sync">
         <button id="quickLoadBtn" class="secondary" title="Daten aus GitHub laden">↓ Laden</button>
         <button id="quickSaveBtn" class="ok" title="Daten in GitHub speichern">↑ Speichern</button>
@@ -128,7 +141,7 @@
 
   <!-- TAB 1: EINKAUFSZETTEL -->
   <div id="tab-list" class="container" style="padding:0;">
-    <div class="card">
+    <div class="card" id="addItemCard">
       <h2>Artikel hinzufügen</h2>
       <div class="row" style="margin-bottom:8px;">
         <select id="targetMarketSelect" class="grow" title="Markt für diesen Artikel"></select>
@@ -151,7 +164,6 @@
 
       <div id="suggestions" class="suggestions"></div>
 
-      <!-- Dialog wenn kein Treffer passt -->
       <div id="noMatchBox" class="modal-box hidden">
         <div class="muted" style="margin-bottom:6px;">
           Nichts Passendes in der Datenbank gefunden für <strong id="noMatchName"></strong> (Markt: <strong id="noMatchMarket"></strong>).
@@ -185,7 +197,7 @@
       <div class="row" style="margin-bottom:10px;">
         <select id="catMarketSelect" class="grow"></select>
       </div>
-      <div class="row">
+      <div class="row" id="addCatRow">
         <input type="text" id="newCatInput" class="grow" placeholder="Neue Kategorie (z. B. Obst & Gemüse, Kühlregal)..." />
         <button id="addCatBtn">Kategorie anlegen</button>
       </div>
@@ -215,11 +227,12 @@
       <div class="row">
         <button id="ghLoadBtn" class="secondary">↓ Aus GitHub laden</button>
         <button id="ghSaveBtn" class="ok">↑ In GitHub speichern</button>
+        <button id="toggleReadonlyBtn" class="secondary">🔒 Read-only aktivieren</button>
       </div>
       <div id="ghStatus" class="sync-status"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="manageMarketsCard">
       <h2>Märkte verwalten</h2>
       <div class="row">
         <input type="text" id="newMarketInput" class="grow" placeholder="Neuer Markt (z. B. Lidl, Wochenmarkt)" />
@@ -227,12 +240,12 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" id="importExportCard">
       <h2>Excel / CSV-Import & Backup</h2>
       <p class="muted" style="margin-top:0;">
         CSV mit Spalten: <code>Artikel;Kategorie;Einheit</code> (ordnet die Kategorie in allen Märkten zu, falls sie noch fehlt).
       </p>
-      <div class="row">
+      <div class="row" id="csvImportRow">
         <input type="file" id="csvFile" accept=".csv,.txt" />
         <button id="importCsvBtn" class="secondary">CSV importieren</button>
       </div>
@@ -257,19 +270,18 @@
 <script>
 const STORAGE_KEY = "einkaufsliste_db_v2";
 const GH_CONFIG_KEY = "einkaufsliste_gh_config_v1";
+const READONLY_KEY = "einkaufsliste_readonly_v1";
 const OTHER_CAT = "Sonstiges";
 
 const defaultState = {
   markets: ["HIT Hildesheim", "Aldi", "Wochenmarkt"],
   activeMarket: null,
   catMarket: "HIT Hildesheim",
-  // categoriesByMarket: { [market]: ["Obst & Gemüse", "Kühlregal", ..., "Sonstiges"] }
   categoriesByMarket: {
     "HIT Hildesheim": ["Obst & Gemüse", "Backwaren", "Kühlregal", "Getränke", "Backzutaten", OTHER_CAT],
     "Aldi": ["Obst & Gemüse", "Kühlregal", "Aktionsware", "Getränke", OTHER_CAT],
     "Wochenmarkt": ["Obst & Gemüse", "Brot & Brötchen", "Käse & Aufstriche", OTHER_CAT]
   },
-  // items: { id, name, unit, marketCategories: { [market]: "KategorieName" } }
   items: [
     { id: "i1", name: "Äpfel", unit: "g", marketCategories: { "HIT Hildesheim": "Obst & Gemüse", "Aldi": "Obst & Gemüse", "Wochenmarkt": "Obst & Gemüse" } },
     { id: "i2", name: "Tomaten", unit: "g", marketCategories: { "HIT Hildesheim": "Obst & Gemüse", "Aldi": "Obst & Gemüse", "Wochenmarkt": "Obst & Gemüse" } },
@@ -277,11 +289,11 @@ const defaultState = {
     { id: "i4", name: "Räuchertofu", unit: "g", marketCategories: { "HIT Hildesheim": "Kühlregal", "Aldi": "Kühlregal" } },
     { id: "i5", name: "Roggenmehl Type 1150", unit: "g", marketCategories: { "HIT Hildesheim": "Backzutaten" } }
   ],
-  // list: { id, itemId, name, market, qty, unit, category, note, checked }
   list: []
 };
 
 let state = loadState();
+let isReadonly = localStorage.getItem(READONLY_KEY) === "1";
 let selectedSuggestionId = null;
 let dragSourceIndex = null;
 
@@ -296,7 +308,6 @@ function normalizeState(raw) {
   };
   if (!s.catMarket || !s.markets.includes(s.catMarket)) s.catMarket = s.markets[0];
   s.markets.forEach(m => ensureMarketCategories(s, m));
-  // Migration alter Items (falls aus v1 geladen)
   s.items.forEach(item => {
     if (!item.marketCategories || typeof item.marketCategories !== "object") {
       item.marketCategories = {};
@@ -353,8 +364,48 @@ function loadState() {
 }
 
 function saveState() {
+  if (isReadonly) return;
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 }
+
+function applyReadonlyUI() {
+  document.getElementById("headerReadonlyBadge").classList.toggle("hidden", !isReadonly);
+  document.getElementById("quickSaveBtn").classList.toggle("hidden", isReadonly);
+  document.getElementById("ghSaveBtn").classList.toggle("hidden", isReadonly);
+  document.getElementById("addItemCard").classList.toggle("hidden", isReadonly);
+  document.getElementById("clearCheckedBtn").classList.toggle("hidden", isReadonly);
+  document.getElementById("addCatRow").classList.toggle("hidden", isReadonly);
+  document.getElementById("manageMarketsCard").classList.toggle("hidden", isReadonly);
+  document.getElementById("csvImportRow").classList.toggle("hidden", isReadonly);
+  document.getElementById("importJsonBtn").classList.toggle("hidden", isReadonly);
+  document.getElementById("jsonFile").classList.toggle("hidden", isReadonly);
+
+  const toggleBtn = document.getElementById("toggleReadonlyBtn");
+  if (isReadonly) {
+    toggleBtn.textContent = "🔓 Read-only beenden";
+    toggleBtn.classList.add("readonly-on");
+    toggleBtn.classList.remove("secondary");
+  } else {
+    toggleBtn.textContent = "🔒 Read-only aktivieren";
+    toggleBtn.classList.remove("readonly-on");
+    toggleBtn.classList.add("secondary");
+  }
+}
+
+document.getElementById("toggleReadonlyBtn").addEventListener("click", () => {
+  isReadonly = !isReadonly;
+  localStorage.setItem(READONLY_KEY, isReadonly ? "1" : "0");
+  applyReadonlyUI();
+  renderAll();
+  renderCategoriesTab();
+  renderDb();
+  setSyncStatus(
+    isReadonly
+      ? "Read-only-Modus aktiv: Daten können nur gelesen, nicht gespeichert werden."
+      : "Read-only-Modus beendet: Bearbeiten & Speichern wieder möglich.",
+    isReadonly ? "" : "ok"
+  );
+});
 
 function uid() {
   return "id_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
@@ -381,7 +432,6 @@ function ensureActiveMarket(counts) {
   return state.activeMarket;
 }
 
-// UTF-8 sichere Base64-Helfer
 function utf8ToBase64(str) {
   const bytes = new TextEncoder().encode(str);
   let binary = "";
@@ -448,8 +498,10 @@ async function githubLoad() {
     const json = await res.json();
     const parsed = JSON.parse(base64ToUtf8(json.content));
     state = normalizeState(parsed);
-    saveState();
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     renderAll();
+    renderCategoriesTab();
+    renderDb();
     setSyncStatus(`Erfolgreich aus GitHub geladen (${new Date().toLocaleTimeString("de-DE")}).`, "ok");
   } catch (err) {
     setSyncStatus("Fehler beim Laden: " + err.message, "error");
@@ -457,6 +509,10 @@ async function githubLoad() {
 }
 
 async function githubSave() {
+  if (isReadonly) {
+    setSyncStatus("Speichern blockiert: Read-only-Modus ist aktiv.", "error");
+    return;
+  }
   const cfg = saveGhConfigFromInputs();
   if (!cfg.owner || !cfg.repo || !cfg.token) {
     setSyncStatus("Bitte unter „Datenbank & Märkte“ Benutzername, Repo und Token eintragen.", "error");
@@ -608,6 +664,7 @@ suggestions.addEventListener("click", (e) => {
 });
 
 function addEntry({ itemId, name, category, market }) {
+  if (isReadonly) return;
   state.list.push({
     id: uid(),
     itemId,
@@ -631,6 +688,7 @@ function addEntry({ itemId, name, category, market }) {
 }
 
 document.getElementById("addBtn").addEventListener("click", () => {
+  if (isReadonly) return;
   const name = itemSearch.value.trim();
   if (!name) return;
   const market = getTargetMarket();
@@ -655,6 +713,7 @@ document.getElementById("addBtn").addEventListener("click", () => {
 });
 
 document.getElementById("createAndAddBtn").addEventListener("click", () => {
+  if (isReadonly) return;
   const name = itemSearch.value.trim();
   if (!name) return;
   const market = getTargetMarket();
@@ -670,6 +729,7 @@ document.getElementById("createAndAddBtn").addEventListener("click", () => {
 });
 
 document.getElementById("addOtherBtn").addEventListener("click", () => {
+  if (isReadonly) return;
   const name = itemSearch.value.trim();
   if (!name) return;
   addEntry({ itemId: null, name, category: OTHER_CAT, market: getTargetMarket() });
@@ -678,14 +738,13 @@ document.getElementById("addOtherBtn").addEventListener("click", () => {
 function renderList(counts) {
   const current = ensureActiveMarket(counts);
   if (!current) {
-    shoppingListContainer.innerHTML = `<p class="muted">Keine offenen Einkaufslisten vorhanden. Sobald du ein Item für einen Markt hinzufügst, erscheint er oben.</p>`;
+    shoppingListContainer.innerHTML = `<p class="muted">Keine offenen Einkaufslisten vorhanden.</p>`;
     return;
   }
 
   const entries = state.list
     .filter(x => x.market === current)
     .map(x => {
-      // Aktuelle Kategorie aus Stammdaten ziehen (falls im Tab "Kategorien"/"Datenbank" umgehängt)
       const linked = x.itemId ? state.items.find(i => i.id === x.itemId) : null;
       const effectiveCat = linked ? getCategoryForItem(linked, current) : (x.category || OTHER_CAT);
       return { ...x, _cat: effectiveCat, _sort: getCategorySortIndex(current, effectiveCat) };
@@ -702,43 +761,45 @@ function renderList(counts) {
     }
     html += `
       <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
-        <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
+        <input type="checkbox" ${entry.checked ? "checked" : ""} ${isReadonly ? "disabled" : ""} class="toggle-check" />
         <div class="item-body">
           <div class="item-title">
             ${entry.qty} ${escapeHtml(entry.unit)} ${escapeHtml(entry.name)}
             <span class="badge">${escapeHtml(entry.market)}</span>
           </div>
-          <input type="text" class="note-input" placeholder="Bemerkung..." value="${escapeHtml(entry.note)}" />
+          <input type="text" class="note-input" placeholder="${isReadonly ? "" : "Bemerkung..."}" value="${escapeHtml(entry.note)}" ${isReadonly ? "disabled" : ""} />
         </div>
-        <button class="secondary del-item small-btn" title="Entfernen">✕</button>
+        ${isReadonly ? "" : `<button class="secondary del-item small-btn" title="Entfernen">✕</button>`}
       </div>
     `;
   });
 
   shoppingListContainer.innerHTML = html;
 
-  shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
-    const id = el.dataset.id;
-    const item = state.list.find(x => x.id === id);
-    el.querySelector(".toggle-check").addEventListener("change", (e) => {
-      item.checked = e.target.checked;
-      saveState();
-      renderAll();
+  if (!isReadonly) {
+    shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
+      const id = el.dataset.id;
+      const item = state.list.find(x => x.id === id);
+      el.querySelector(".toggle-check").addEventListener("change", (e) => {
+        item.checked = e.target.checked;
+        saveState();
+        renderAll();
+      });
+      el.querySelector(".note-input").addEventListener("input", (e) => {
+        item.note = e.target.value;
+        saveState();
+      });
+      el.querySelector(".del-item").addEventListener("click", () => {
+        state.list = state.list.filter(x => x.id !== id);
+        saveState();
+        renderAll();
+      });
     });
-    el.querySelector(".note-input").addEventListener("input", (e) => {
-      item.note = e.target.value;
-      saveState();
-    });
-    el.querySelector(".del-item").addEventListener("click", () => {
-      state.list = state.list.filter(x => x.id !== id);
-      saveState();
-      renderAll();
-    });
-  });
+  }
 }
 
 document.getElementById("clearCheckedBtn").addEventListener("click", () => {
-  if (!state.activeMarket) return;
+  if (isReadonly || !state.activeMarket) return;
   state.list = state.list.filter(x => !(x.market === state.activeMarket && x.checked));
   saveState();
   renderAll();
@@ -760,23 +821,24 @@ function renderCategoriesTab() {
     const isFixed = cat === OTHER_CAT;
     const isFirst = idx === 0;
     const isLastMovable = idx === cats.length - 2;
+    const canEdit = !isFixed && !isReadonly;
     return `
-      <div class="cat-row ${isFixed ? "fixed" : ""}" draggable="${!isFixed}" data-idx="${idx}">
-        <span class="drag-handle">${isFixed ? "🔒" : "⠿"}</span>
+      <div class="cat-row ${isFixed || isReadonly ? "fixed" : ""}" draggable="${canEdit}" data-idx="${idx}">
+        <span class="drag-handle">${isFixed ? "🔒" : (isReadonly ? "•" : "⠿")}</span>
         <span class="cat-name">${escapeHtml(cat)}${isFixed ? " (immer ganz unten)" : ""}</span>
-        ${isFixed ? "" : `
+        ${canEdit ? `
           <button class="secondary small-btn move-up" ${isFirst ? "disabled" : ""} title="Nach oben">↑</button>
           <button class="secondary small-btn move-down" ${isLastMovable ? "disabled" : ""} title="Nach unten">↓</button>
           <button class="secondary small-btn del-cat" title="Löschen">✕</button>
-        `}
+        ` : ""}
       </div>
     `;
   }).join("");
 
-  // Events für Drag & Drop sowie Touch-Buttons
+  if (isReadonly) return;
+
   categoryListContainer.querySelectorAll(".cat-row:not(.fixed)").forEach(row => {
     const idx = Number(row.dataset.idx);
-
     row.addEventListener("dragstart", () => {
       dragSourceIndex = idx;
       row.classList.add("dragging");
@@ -787,13 +849,9 @@ function renderCategoriesTab() {
     });
     row.addEventListener("dragover", (e) => {
       e.preventDefault();
-      if (dragSourceIndex !== null && dragSourceIndex !== idx) {
-        row.classList.add("drag-over");
-      }
+      if (dragSourceIndex !== null && dragSourceIndex !== idx) row.classList.add("drag-over");
     });
-    row.addEventListener("dragleave", () => {
-      row.classList.remove("drag-over");
-    });
+    row.addEventListener("dragleave", () => row.classList.remove("drag-over"));
     row.addEventListener("drop", (e) => {
       e.preventDefault();
       row.classList.remove("drag-over");
@@ -811,11 +869,8 @@ function renderCategoriesTab() {
     row.querySelector(".del-cat").addEventListener("click", () => {
       const catName = cats[idx];
       state.categoriesByMarket[market] = cats.filter(c => c !== catName);
-      // Betroffene Items in diesem Markt automatisch auf Sonstiges setzen
       state.items.forEach(item => {
-        if (item.marketCategories?.[market] === catName) {
-          item.marketCategories[market] = OTHER_CAT;
-        }
+        if (item.marketCategories?.[market] === catName) item.marketCategories[market] = OTHER_CAT;
       });
       saveState();
       renderCategoriesTab();
@@ -825,6 +880,7 @@ function renderCategoriesTab() {
 }
 
 function moveCategory(market, fromIdx, toIdx) {
+  if (isReadonly) return;
   const cats = ensureMarketCategories(state, market).filter(c => c !== OTHER_CAT);
   const [moved] = cats.splice(fromIdx, 1);
   cats.splice(toIdx, 0, moved);
@@ -837,11 +893,11 @@ function moveCategory(market, fromIdx, toIdx) {
 
 catMarketSelect.addEventListener("change", () => {
   state.catMarket = catMarketSelect.value;
-  saveState();
   renderCategoriesTab();
 });
 
 document.getElementById("addCatBtn").addEventListener("click", () => {
+  if (isReadonly) return;
   const name = document.getElementById("newCatInput").value.trim();
   if (!name || name === OTHER_CAT) return;
   addCategoryToMarket(state, state.catMarket, name);
@@ -852,6 +908,7 @@ document.getElementById("addCatBtn").addEventListener("click", () => {
 
 // Märkte & DB-Tab
 document.getElementById("addMarketBtn").addEventListener("click", () => {
+  if (isReadonly) return;
   const m = document.getElementById("newMarketInput").value.trim();
   if (!m || state.markets.includes(m)) return;
   state.markets.push(m);
@@ -871,7 +928,7 @@ function renderDb() {
     <div class="db-item-card" data-id="${item.id}">
       <div class="row" style="justify-content: space-between;">
         <div><strong>${escapeHtml(item.name)}</strong> <span class="muted">(${escapeHtml(item.unit)})</span></div>
-        <button class="secondary small-btn del-db-item">Löschen</button>
+        ${isReadonly ? "" : `<button class="secondary small-btn del-db-item">Löschen</button>`}
       </div>
       <div class="db-mapping-grid">
         ${state.markets.map(m => {
@@ -880,7 +937,7 @@ function renderDb() {
           return `
             <div class="db-mapping-row">
               <label>${escapeHtml(m)}</label>
-              <select class="item-cat-select" data-market="${escapeHtml(m)}">
+              <select class="item-cat-select" data-market="${escapeHtml(m)}" ${isReadonly ? "disabled" : ""}>
                 ${cats.map(c => `<option value="${escapeHtml(c)}" ${c === currentCat ? "selected" : ""}>${escapeHtml(c)}</option>`).join("")}
               </select>
             </div>
@@ -889,6 +946,8 @@ function renderDb() {
       </div>
     </div>
   `).join("");
+
+  if (isReadonly) return;
 
   dbList.querySelectorAll(".db-item-card").forEach(card => {
     const item = state.items.find(i => i.id === card.dataset.id);
@@ -910,6 +969,7 @@ function renderDb() {
 
 // CSV Import
 document.getElementById("importCsvBtn").addEventListener("click", async () => {
+  if (isReadonly) return;
   const file = document.getElementById("csvFile").files[0];
   if (!file) return alert("Bitte zuerst eine CSV-Datei wählen.");
   const text = await file.text();
@@ -947,6 +1007,7 @@ document.getElementById("exportJsonBtn").addEventListener("click", () => {
 });
 
 document.getElementById("importJsonBtn").addEventListener("click", async () => {
+  if (isReadonly) return;
   const file = document.getElementById("jsonFile").files[0];
   if (!file) return alert("Bitte Backup-Datei wählen.");
   const text = await file.text();
@@ -966,6 +1027,7 @@ function renderAll() {
 
 // Init
 fillGhInputs();
+applyReadonlyUI();
 renderAll();
 </script>
 </body>
