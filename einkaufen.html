@@ -401,7 +401,7 @@ document.getElementById("toggleReadonlyBtn").addEventListener("click", () => {
   renderDb();
   setSyncStatus(
     isReadonly
-      ? "Read-only-Modus aktiv: Daten können nur gelesen, nicht gespeichert werden."
+      ? "Read-only-Modus aktiv: Daten können nur gelesen (und lokal abgehakt), aber nicht in GitHub gespeichert werden."
       : "Read-only-Modus beendet: Bearbeiten & Speichern wieder möglich.",
     isReadonly ? "" : "ok"
   );
@@ -736,46 +736,10 @@ document.getElementById("addOtherBtn").addEventListener("click", () => {
 });
 
 function renderList(counts) {
-  html += `
-      <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
-        <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
-        <div class="item-body">
-          <div class="item-title">
-            ${entry.qty} ${escapeHtml(entry.unit)} ${escapeHtml(entry.name)}
-            <span class="badge">${escapeHtml(entry.market)}</span>
-          </div>
-          <input type="text" class="note-input" placeholder="${isReadonly ? "" : "Bemerkung..."}" value="${escapeHtml(entry.note)}" ${isReadonly ? "disabled" : ""} />
-        </div>
-        ${isReadonly ? "" : `<button class="secondary del-item small-btn" title="Entfernen">✕</button>`}
-      </div>
-    `;
-  });
-
-  shoppingListContainer.innerHTML = html;
-
-  shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
-    const id = el.dataset.id;
-    const item = state.list.find(x => x.id === id);
-
-    // Abhaken ist immer erlaubt (auch im Read-only-Modus)
-    el.querySelector(".toggle-check").addEventListener("change", (e) => {
-      item.checked = e.target.checked;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      renderAll();
-    });
-
-    if (!isReadonly) {
-      el.querySelector(".note-input").addEventListener("input", (e) => {
-        item.note = e.target.value;
-        saveState();
-      });
-      el.querySelector(".del-item").addEventListener("click", () => {
-        state.list = state.list.filter(x => x.id !== id);
-        saveState();
-        renderAll();
-      });
-    }
-  });
+  const current = ensureActiveMarket(counts);
+  if (!current) {
+    shoppingListContainer.innerHTML = `<p class="muted">Keine offenen Einkaufslisten vorhanden.</p>`;
+    return;
   }
 
   const entries = state.list
@@ -797,7 +761,7 @@ function renderList(counts) {
     }
     html += `
       <div class="list-item ${entry.checked ? "checked" : ""}" data-id="${entry.id}">
-        <input type="checkbox" ${entry.checked ? "checked" : ""} ${isReadonly ? "disabled" : ""} class="toggle-check" />
+        <input type="checkbox" ${entry.checked ? "checked" : ""} class="toggle-check" />
         <div class="item-body">
           <div class="item-title">
             ${entry.qty} ${escapeHtml(entry.unit)} ${escapeHtml(entry.name)}
@@ -812,15 +776,18 @@ function renderList(counts) {
 
   shoppingListContainer.innerHTML = html;
 
-  if (!isReadonly) {
-    shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
-      const id = el.dataset.id;
-      const item = state.list.find(x => x.id === id);
-      el.querySelector(".toggle-check").addEventListener("change", (e) => {
-        item.checked = e.target.checked;
-        saveState();
-        renderAll();
-      });
+  shoppingListContainer.querySelectorAll(".list-item").forEach(el => {
+    const id = el.dataset.id;
+    const item = state.list.find(x => x.id === id);
+
+    // Abhaken ist immer erlaubt (auch im Read-only-Modus, bleibt lokal gespeichert)
+    el.querySelector(".toggle-check").addEventListener("change", (e) => {
+      item.checked = e.target.checked;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      renderAll();
+    });
+
+    if (!isReadonly) {
       el.querySelector(".note-input").addEventListener("input", (e) => {
         item.note = e.target.value;
         saveState();
@@ -830,8 +797,8 @@ function renderList(counts) {
         saveState();
         renderAll();
       });
-    });
-  }
+    }
+  });
 }
 
 document.getElementById("clearCheckedBtn").addEventListener("click", () => {
