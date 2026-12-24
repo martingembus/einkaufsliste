@@ -1,7 +1,8 @@
 {
   "name": "Einkaufsliste",
   "short_name": "Einkauf",
-  "start_url": "./einkaufen.html"
+  "start_url": "./index.html"
+  scope: "./"
   "display": "standalone",
   "background_color": "#f4f6f8",
   "theme_color": "#1f6feb",
